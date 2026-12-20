@@ -36,8 +36,9 @@ function pin(lat, lng, label, color) {
     html: `<div class="pin" style="background:${color}"><span>${label}</span></div>` }) });
 }
 function applyLayers() {
-  for (const [on, layer] of [[opt.heat, heat], [opt.zones, zoneLayer], [opt.osm, dropLayer], [opt.mine, mineLayer]])
+  for (const [on, layer] of [[opt.osm, dropLayer], [opt.mine, mineLayer]])
     on ? layer.addTo(map) : layer.remove();
+  heatLook(); // heat and zone circles also depend on zoom
 }
 
 // ---------- data ----------
@@ -103,16 +104,21 @@ function buildZones() {
   styleZones();
 }
 // zones are drawn on a canvas, so the slightly stronger driving look is set here rather than in CSS
-// weather-map look: zoomed out it is a soft blur of color with no dots; zooming in sharpens the heat and brings the zone circles in
-const zoomMix = () => Math.min(1, Math.max(0, (map.getZoom() - 8) / 4)); // 0 at zoom 8 and below, 1 at zoom 12 and above
-function styleZones() {
-  const d = document.body.classList.contains('driving'), k = zoomMix();
-  zoneLayer.eachLayer(c => c.setStyle({ weight: 2, opacity: 0.9 * k, fillOpacity: (d ? 0.3 : 0.22) * k }));
-}
+// weather-map look, by how far in you are (zoom 5 = 0%, zoom 18 = 100%):
+//   under 25%   widest blur       25-50%  the earlier, tighter blur
+//   50-75%      halfway between   75-100% no blur, just the individual zone circles
+const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 13));
 function heatLook() {
-  const d = document.body.classList.contains('driving'), z = map.getZoom(), far = Math.min(46, Math.max(16, 52 - (z - 5) * 4)) + (d ? 6 : 0);
-  const r = (22 + far) / 2; // halfway between the old fixed look (22 / 18) and the zoom-based blur
-  heat.setOptions({ radius: r, blur: (18 + far * 0.95) / 2, minOpacity: d ? 0.3 : 0.12 });
+  const d = document.body.classList.contains('driving'), t = zoomPct();
+  const wide = Math.min(46, Math.max(16, 52 - (map.getZoom() - 5) * 4)) + (d ? 6 : 0);
+  const [r, b] = t < 0.25 ? [wide, wide * 0.95] : t < 0.5 ? [22, 18] : [(22 + wide) / 2, (18 + wide * 0.95) / 2];
+  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: b, minOpacity: d ? 0.3 : 0.12 };
+  if (showHeat) { if (!map.hasLayer(heat)) { L.setOptions(heat, opts); heat.addTo(map); } else heat.setOptions(opts); } else heat.remove();
+  if (opt.zones && t >= 0.75) zoneLayer.addTo(map); else zoneLayer.remove();
+}
+function styleZones() { // circles only show in the last quarter of zoom, so they can be fully clear
+  const d = document.body.classList.contains('driving');
+  zoneLayer.eachLayer(c => c.setStyle({ weight: 2, opacity: 0.9, fillOpacity: d ? 0.3 : 0.22 }));
 }
 map.on('zoomend', () => { styleZones(); heatLook(); });
 setTimeout(heatLook, 0);
