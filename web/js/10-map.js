@@ -110,8 +110,9 @@ function styleZones() {
   zoneLayer.eachLayer(c => c.setStyle({ weight: 2, opacity: 0.9 * k, fillOpacity: (d ? 0.3 : 0.22) * k }));
 }
 function heatLook() {
-  const d = document.body.classList.contains('driving'), z = map.getZoom(), r = Math.min(46, Math.max(16, 52 - (z - 5) * 4)) + (d ? 6 : 0);
-  heat.setOptions({ radius: r, blur: r * 0.95, minOpacity: d ? 0.3 : 0.12 });
+  const d = document.body.classList.contains('driving'), z = map.getZoom(), far = Math.min(46, Math.max(16, 52 - (z - 5) * 4)) + (d ? 6 : 0);
+  const r = (22 + far) / 2; // halfway between the old fixed look (22 / 18) and the zoom-based blur
+  heat.setOptions({ radius: r, blur: (18 + far * 0.95) / 2, minOpacity: d ? 0.3 : 0.12 });
 }
 map.on('zoomend', () => { styleZones(); heatLook(); });
 setTimeout(heatLook, 0);
