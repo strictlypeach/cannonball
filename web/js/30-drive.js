@@ -212,7 +212,7 @@ function onPosition(lat, lng, mps, src, gpsHeading) {
 
 async function startDrive(sim) {
   if (!opt.gps && !sim) return toast('Location is off. Turn it on in Settings.');
-  document.body.classList.add('driving'); $('hud').hidden = false; mileZoom(); heat.setOptions({ radius: 32, blur: 20, minOpacity: 0.3 }); styleZones(); // cop areas stand out while driving
+  document.body.classList.add('driving'); $('hud').hidden = false; mileZoom(); heatLook(); styleZones(); // cop areas stand out while driving
   document.documentElement.style.setProperty('--attrY', '0px'); document.documentElement.style.setProperty('--toastY', '200px');
   alerted.clear(); inside.clear(); last = null; trip = { t0: Date.now(), segs: [], cur: null, prev: null, fire: false, fireOffAt: 0, reports: [], speedingAt: 0, stopAt: null, stopFromSpeeding: false, stopDropped: false }; logTrip();
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
@@ -238,7 +238,7 @@ async function startDrive(sim) {
 }
 function endDrive() {
   window.dispatchEvent(new Event('trtx-drive-ended'));
-  document.body.classList.remove('driving'); $('hud').hidden = true; heat.setOptions({ radius: 22, blur: 18, minOpacity: 0.12 }); styleZones();
+  document.body.classList.remove('driving'); $('hud').hidden = true; heatLook(); styleZones();
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   clearInterval(simTimer); watchId = simTimer = null;
   wakeLock?.release().catch(() => {}); wakeLock = null;

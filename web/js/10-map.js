@@ -103,7 +103,18 @@ function buildZones() {
   styleZones();
 }
 // zones are drawn on a canvas, so the slightly stronger driving look is set here rather than in CSS
-function styleZones() { const d = document.body.classList.contains('driving'); zoneLayer.eachLayer(c => c.setStyle(d ? { weight: 2, fillOpacity: 0.3, opacity: 0.9 } : { weight: 2, fillOpacity: 0.22, opacity: 0.9 })); }
+// weather-map look: zoomed out it is a soft blur of color with no dots; zooming in sharpens the heat and brings the zone circles in
+const zoomMix = () => Math.min(1, Math.max(0, (map.getZoom() - 8) / 4)); // 0 at zoom 8 and below, 1 at zoom 12 and above
+function styleZones() {
+  const d = document.body.classList.contains('driving'), k = zoomMix();
+  zoneLayer.eachLayer(c => c.setStyle({ weight: 2, opacity: 0.9 * k, fillOpacity: (d ? 0.3 : 0.22) * k }));
+}
+function heatLook() {
+  const d = document.body.classList.contains('driving'), z = map.getZoom(), r = Math.min(46, Math.max(16, 52 - (z - 5) * 4)) + (d ? 6 : 0);
+  heat.setOptions({ radius: r, blur: r * 0.95, minOpacity: d ? 0.3 : 0.12 });
+}
+map.on('zoomend', () => { styleZones(); heatLook(); });
+setTimeout(heatLook, 0);
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
 const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
