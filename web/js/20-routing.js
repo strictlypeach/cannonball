@@ -83,6 +83,7 @@ async function planRoute(ev) {
   const btn = $('routeBtn');
   btn.disabled = true; btn.classList.add('busy');
   try {
+    if (!$('from').value.trim()) $('from').value = 'My location'; // the start is wherever you are, unless you typed one
     const stops = await Promise.all([$('from').value, ...viaStops, $('to').value].map(geocode));
     const A = stops[0], B = stops[stops.length - 1];
     const options = await getOptions(stops.map(s => s.p));

@@ -51,7 +51,7 @@ function intro() {
     opt.mic = $('tgMic').checked && !!SR; opt.voice = $('tgVoice').checked; opt.motion = $('tgMotion').checked ? 'full' : 'reduced'; opt.fx = $('tgFx').checked ? 'enhanced' : 'standard';
     opt.onboarded = 1; store.set('opt', opt);
     for (const [id, k] of Object.entries(optMap)) $(id).checked = !!opt[k];
-    applyLook(); root.remove();
+    applyLook(); root.remove(); window.dispatchEvent(new Event('trtx-onboarded'));
   };
   const fly = dir => { card.classList.add('fly'); card.style.transform = `translateX(${dir * 520}px) rotate(${dir * 18}deg)`; card.style.opacity = 0;
     setTimeout(() => { card.classList.remove('fly'); card.style.transition = 'none'; card.style.transform = ''; card.style.opacity = ''; ok.style.opacity = no.style.opacity = 0; void card.offsetWidth; card.style.transition = ''; i++; if (i >= secs.length) return finish(); show(); }, 260); };

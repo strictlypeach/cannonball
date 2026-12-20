@@ -237,6 +237,7 @@ async function startDrive(sim) {
   }
 }
 function endDrive() {
+  window.dispatchEvent(new Event('trtx-drive-ended'));
   document.body.classList.remove('driving'); $('hud').hidden = true; heat.setOptions({ radius: 22, blur: 18, minOpacity: 0.12 }); styleZones();
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   clearInterval(simTimer); watchId = simTimer = null;

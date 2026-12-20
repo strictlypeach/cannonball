@@ -35,14 +35,14 @@
   <form id="routeForm" class="search" autocomplete="off">
     <div class="stops" aria-hidden="true"><i class="dotA"></i><i class="dots"></i><i class="dotB"></i></div>
     <div class="inputs">
-      <div class="inrow">
-        <input id="from" list="places" placeholder="Your location" value="Austin" aria-label="From">
+      <div class="inrow" id="fromRow">
+        <input id="from" list="places" placeholder="Your location" value="" aria-label="From">
         <button type="button" id="meBtn" class="ib" aria-label="Use my location" title="Use my location">
           <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.94 3A9 9 0 0 0 13 3.06V1h-2v2.06A9 9 0 0 0 3.06 11H1v2h2.06A9 9 0 0 0 11 20.94V23h2v-2.06A9 9 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>
         </button>
       </div>
       <div class="inrow">
-        <input id="to" list="places" placeholder="Where to?" value="Houston" aria-label="To">
+        <input id="to" list="places" placeholder="Search Texas" value="" aria-label="Where to" autocomplete="off">
       </div>
     </div>
     <div class="sideBtns">
@@ -69,7 +69,6 @@
 
   <!-- Browse mode (no route, not driving): no sheet, just two buttons, like Google Maps -->
   <div class="mapFabs">
-    <button id="driveFab" class="fab" aria-label="Free drive" title="Free drive"><svg viewBox="0 0 24 24"><path d="M18.92 6.01A1.5 1.5 0 0 0 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8l-2.08-5.99ZM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM5 11l1.5-4.5h11L19 11H5Z"/></svg></button>
     <button id="dirFab" class="fab primary" aria-label="Directions" title="Directions"><svg viewBox="0 0 24 24"><path d="M21.71 11.29 12.71 2.29a1 1 0 0 0-1.42 0l-9 9a1 1 0 0 0 0 1.42l9 9a1 1 0 0 0 1.42 0l9-9a1 1 0 0 0 0-1.42ZM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5Z"/></svg></button>
   </div>
   <span id="dataChip" class="dataChip" hidden></span>

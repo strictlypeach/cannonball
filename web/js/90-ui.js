@@ -129,9 +129,29 @@ window.__trtx = { map, onPosition, reportCop, syncNow: syncReports, set testLimi
   const update = () => { body.classList.toggle('browse', result.hidden && !body.classList.contains('driving')); syncSheetY(); };
   new MutationObserver(update).observe(result, { attributes: true, attributeFilter: ['hidden'] });
   new MutationObserver(update).observe(body, { attributes: true, attributeFilter: ['class'] });
-  $('driveFab').onclick = () => startDrive(false);
-  $('dirFab').onclick = () => { if ($('from').value.trim() && $('to').value.trim()) $('routeBtn').click(); else { $('to').focus(); toast('Type a destination'); } };
+  $('dirFab').onclick = () => { if ($('to').value.trim()) $('routeForm').requestSubmit(); else $('to').focus(); };
   const badge = $('dataBadge'), chip = $('dataChip');
   new MutationObserver(() => { chip.textContent = badge.textContent; chip.hidden = !badge.textContent || !body.classList.contains('browse'); }).observe(badge, { childList: true, characterData: true, subtree: true });
   update();
 }
+
+// ---------- search box: picking a suggestion plans the trip from where you are ----------
+$('to').addEventListener('input', () => { // a value that exactly matches a suggestion was picked from the list
+  const v = $('to').value.trim(); if (v && PLACES[v] && document.body.classList.contains('browse')) { $('to').blur(); $('routeForm').requestSubmit(); }
+});
+
+// ---------- free drive starts by itself: once the phone is moving at driving speed, the speed and Cop here appear ----------
+let idleWatch = null, moving = 0, needStop = false;
+function startIdleWatch() {
+  if (idleWatch != null || !navigator.geolocation || !opt.gps) return;
+  idleWatch = navigator.geolocation.watchPosition(p => {
+    if (document.body.classList.contains('driving')) { moving = 0; return; }
+    const v = p.coords.speed;
+    if (v != null && v < 1) needStop = false; // came to a stop after the last drive, so a new one may start
+    if (needStop || v == null) return;
+    moving = v >= 3.5 ? moving + 1 : 0; // about 8 mph, three fixes in a row
+    if (moving >= 3) { moving = 0; startDrive(false); }
+  }, () => {}, { enableHighAccuracy: true, maximumAge: 3000 });
+}
+window.addEventListener('trtx-drive-ended', () => { needStop = true; });
+if (opt.onboarded) startIdleWatch(); else window.addEventListener('trtx-onboarded', startIdleWatch, { once: true });
