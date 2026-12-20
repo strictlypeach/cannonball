@@ -17,6 +17,7 @@ const store = {
 const PAL_OLD = { google: 'android', kitty: 'pastel', ghost: 'redline' };
 const opt = Object.assign({ voice: true, time: true, heat: true, zones: true, osm: true, mine: true, dist: 800, drivePrompt: true, server: '', token: '', fx: 'standard', motion: 'full', share: true, mic: false, pal: 'ios', theme: 'auto', gps: true, speedometer: true, notify: true, warnSort: 'taken', onboarded: 0 }, store.get('opt', {}));
 opt.gps = true; opt.share = true; // required, not switches
+if (!opt.server && window.CANNONBALL) { opt.server = window.CANNONBALL.server; opt.token = opt.token || window.CANNONBALL.token; } // the shared report server
 opt.pal = PAL_OLD[opt.pal] || opt.pal;
 const optMap = { optVoice: 'voice', optTime: 'time', optHeat: 'heat', optZones: 'zones', optOsm: 'osm', optMine: 'mine', optDrivePrompt: 'drivePrompt', optMic: 'mic', optSpeed: 'speedometer', optNotify: 'notify' };
 for (const [id, k] of Object.entries(optMap)) $(id).checked = opt[k];

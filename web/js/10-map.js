@@ -14,7 +14,8 @@ try {
   const c0 = map.getCenter();
   gl = new maplibregl.Map({ container: 'basemap', style: `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'liberty'}`,
     interactive: false, attributionControl: false, center: [c0.lng, c0.lat], zoom: map.getZoom() - 1, fadeDuration: 0 });
-  const sync = () => { const c = map.getCenter(); gl.jumpTo({ center: [c.lng, c.lat], zoom: map.getZoom() - 1, bearing: -(map.getBearing?.() || 0) }); };
+  let syncQueued = false; // at most one base-map update per frame, so panning stays smooth
+  const sync = () => { if (syncQueued) return; syncQueued = true; requestAnimationFrame(() => { syncQueued = false; const c = map.getCenter(); gl.jumpTo({ center: [c.lng, c.lat], zoom: map.getZoom() - 1, bearing: -(map.getBearing?.() || 0) }); }); };
   map.on('move zoom rotate viewreset resize', sync);
   map.on('zoomanim', e => gl.easeTo({ center: [e.center.lng, e.center.lat], zoom: e.zoom - 1, bearing: -(map.getBearing?.() || 0), duration: 250 }));
   map.on('resize', () => gl.resize());

@@ -122,3 +122,16 @@ $('dpNo').onclick = () => { $('drivePrompt').hidden = true; };
 applyLayers(); drawMine(); loadData(); syncSheetY(); syncReports();
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__trtx = { map, onPosition, reportCop, syncNow: syncReports, set testLimit(v) { testLimit = v; }, openWarnings, startTrip() { trip = { t0: Date.now(), segs: [], cur: null, prev: null, fire: false, fireOffAt: 0, reports: [], speedingAt: 0, stopAt: null, stopFromSpeeding: false, stopDropped: false }; logTrip(); }, skip(ms) { clockSkew += ms; }, importGmaps, get mine() { return mine; }, set last(v) { last = v; }, get route() { return route; }, get zones() { return zones; } }; // for testing
+
+// ---------- browse mode: with no route and not driving, the sheet disappears and the whole map is free to pan ----------
+{
+  const result = $('result'), body = document.body;
+  const update = () => { body.classList.toggle('browse', result.hidden && !body.classList.contains('driving')); syncSheetY(); };
+  new MutationObserver(update).observe(result, { attributes: true, attributeFilter: ['hidden'] });
+  new MutationObserver(update).observe(body, { attributes: true, attributeFilter: ['class'] });
+  $('driveFab').onclick = () => startDrive(false);
+  $('dirFab').onclick = () => { if ($('from').value.trim() && $('to').value.trim()) $('routeBtn').click(); else { $('to').focus(); toast('Type a destination'); } };
+  const badge = $('dataBadge'), chip = $('dataChip');
+  new MutationObserver(() => { chip.textContent = badge.textContent; chip.hidden = !badge.textContent || !body.classList.contains('browse'); }).observe(badge, { childList: true, characterData: true, subtree: true });
+  update();
+}

@@ -4,3 +4,6 @@ node_modules/
 *.csv.zip
 server/reports.json
 server/trapradar.db*
+*.log
+*.db
+*.db-*

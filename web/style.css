@@ -479,3 +479,12 @@ input.nameShow{width:100%;box-sizing:border-box;text-align:center}
 .icard[data-card="1"]:not([hidden]){display:flex;flex-direction:column}
 .icard[data-card="1"] .toggles{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
 .icard[data-card="1"] .actions{padding-top:10px}
+
+/* browse mode: no sheet, two round buttons bottom-right, a small data chip bottom-left */
+.mapFabs,.dataChip{display:none}
+body.browse #sheet{display:none}
+body.browse .mapFabs{display:grid;position:absolute;z-index:700;right:12px;bottom:calc(22px + env(safe-area-inset-bottom));gap:12px}
+body.browse .mapFabs .fab{width:56px;height:56px}
+.fab.primary{background:var(--blue);color:#fff}
+body.browse .dataChip{display:block;position:absolute;z-index:700;left:12px;bottom:calc(22px + env(safe-area-inset-bottom));font-size:12px;padding:5px 10px;border-radius:999px;background:color-mix(in srgb,var(--bg) 90%,transparent);color:var(--muted);box-shadow:var(--shadow)}
+body.browse .dataChip[hidden]{display:none}
