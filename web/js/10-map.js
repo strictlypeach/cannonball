@@ -3,7 +3,7 @@
  * Scripts load in this order (see index.html) and share one global scope, so later files can use earlier ones. */
 // ---------- map ----------
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-const map = L.map('map', { zoomControl: false, preferCanvas: true, rotate: true, bearing: 0, touchRotate: false, rotateControl: false, shiftKeyRotate: false }).setView([30.6, -97.6], 7);
+const map = L.map('map', { zoomControl: false, maxZoom: 21, preferCanvas: true, rotate: true, bearing: 0, touchRotate: false, rotateControl: false, shiftKeyRotate: false }).setView([30.6, -97.6], 7);
 L.control.zoom({ position: 'bottomright' }).addTo(map);
 // Base map: OpenFreeMap (free, no key), drawn by MapLibre underneath the Leaflet layers and kept in step
 // with position, zoom and heading. It has buildings and roads sized by type. Plain OSM tiles if the phone can't draw it.
@@ -23,7 +23,7 @@ try {
   map.getContainer().classList.add('overGl');
 } catch (e) {
   console.warn('vector map unavailable, using raster tiles', e);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
 const heat = L.heatLayer([], { radius: 22, blur: 18, minOpacity: 0.12, maxZoom: 12,
   gradient: { 0.1: 'rgba(255,240,160,0.2)', 0.3: '#fff0a0', 0.5: '#ffb02e', 0.7: '#e8590c', 0.88: '#e03131', 1: '#8e0a0a' } }); // pale yellow, orange, dark orange, red, dark red = more likely
@@ -107,7 +107,7 @@ function buildZones() {
 // weather-map look, by how far in you are (zoom 5 = 0%, zoom 18 = 100%):
 //   under 25%   widest blur       25-50%  the earlier, tighter blur
 //   50-75%      halfway between   75-100% no blur, just the individual zone circles
-const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 13));
+const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 16));
 function heatLook() {
   const d = document.body.classList.contains('driving'), t = zoomPct();
   const wide = Math.min(46, Math.max(16, 52 - (map.getZoom() - 5) * 4)) + (d ? 6 : 0);
