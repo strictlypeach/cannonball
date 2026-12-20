@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Cannonball</title>
+<meta name="description" content="Texas traffic-stop heat map with route risk scoring and spoken cop-zone alerts while driving.">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="stylesheet" href="vendor/leaflet.css">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <div id="splash" aria-hidden="true">
+    <svg viewBox="0 0 200 140" class="cannonArt">
+      <g class="ballFly"><circle class="ball" cx="0" cy="0" r="7"/></g>
+      <g class="barrelG"><rect class="barrel" x="52" y="48" width="88" height="30" rx="8"/><rect x="132" y="44" width="14" height="38" rx="5" class="muzzle"/><circle cx="62" cy="63" r="14" class="breech"/></g>
+      <path class="carriage" d="M44 84h60l10 22H34z"/>
+      <circle class="wheel" cx="76" cy="104" r="20"/><circle class="hub" cx="76" cy="104" r="6"/>
+      <g class="poof"><circle cx="0" cy="0" r="9"/><circle cx="12" cy="-8" r="6"/><circle cx="-11" cy="-7" r="6"/><circle cx="3" cy="-16" r="5"/></g>
+    </svg>
+    <div class="splashName">Cannonball</div>
+  </div>
+  <div id="basemap" aria-hidden="true"></div>
+  <div id="map" aria-label="Map"></div>
+
+  <!-- Floating search card -->
+  <form id="routeForm" class="search" autocomplete="off">
+    <div class="stops" aria-hidden="true"><i class="dotA"></i><i class="dots"></i><i class="dotB"></i></div>
+    <div class="inputs">
+      <div class="inrow">
+        <input id="from" list="places" placeholder="Your location" value="Austin" aria-label="From">
+        <button type="button" id="meBtn" class="ib" aria-label="Use my location" title="Use my location">
+          <svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm8.94 3A9 9 0 0 0 13 3.06V1h-2v2.06A9 9 0 0 0 3.06 11H1v2h2.06A9 9 0 0 0 11 20.94V23h2v-2.06A9 9 0 0 0 20.94 13H23v-2h-2.06ZM12 19a7 7 0 1 1 0-14 7 7 0 0 1 0 14Z"/></svg>
+        </button>
+      </div>
+      <div class="inrow">
+        <input id="to" list="places" placeholder="Where to?" value="Houston" aria-label="To">
+      </div>
+    </div>
+    <div class="sideBtns">
+    <button type="button" id="importBtn" class="ib" aria-label="Copy directions from Google Maps" title="Copy directions from Google Maps">
+      <svg viewBox="0 0 24 24"><path d="M3.9 12a3.1 3.1 0 0 1 3.1-3.1h4V7H7a5 5 0 0 0 0 10h4v-1.9H7A3.1 3.1 0 0 1 3.9 12ZM8 13h8v-2H8v2Zm9-6h-4v1.9h4a3.1 3.1 0 0 1 0 6.2h-4V17h4a5 5 0 0 0 0-10Z"/></svg>
+    </button>
+    <button type="button" id="swapBtn" class="ib" aria-label="Swap start and destination" title="Swap">
+      <svg viewBox="0 0 24 24"><path d="M16 17.01V10h-2v7.01h-3L15 21l4-3.99h-3ZM9 3 5 6.99h3V14h2V6.99h3L9 3Z"/></svg>
+    </button>
+    </div>
+    <datalist id="places"></datalist>
+    <button type="button" id="viaChip" class="via" hidden></button>
+  </form>
+
+  <!-- Floating round buttons -->
+  <div class="fabs">
+    <button id="settingsBtn" class="fab" aria-label="Layers and settings" title="Layers and settings">
+      <svg viewBox="0 0 24 24"><path d="m12 16.5-7.4-5.76L3 12l9 7 9-7-1.6-1.27L12 16.5ZM12 14l9-7-9-7-9 7 9 7Zm0-11.47L17.74 7 12 11.47 6.26 7 12 2.53Z" transform="translate(0 2.5)"/></svg>
+    </button>
+    <button id="locateBtn" class="fab" aria-label="Show my location" title="My location">
+      <svg viewBox="0 0 24 24"><path d="M21 3 3 10.53v.98l6.84 2.65L12.48 21h.98L21 3Z"/></svg>
+    </button>
+  </div>
+
+  <!-- Bottom sheet -->
+  <section id="sheet" class="peek">
+    <button id="grab" class="grab" aria-label="Expand or collapse panel"><i></i></button>
+    <div id="explore">
+      <div class="sheetHead">
+        <div>
+          <h1>Cannonball</h1>
+          <span id="dataBadge" class="badge" title="Where the heat map data comes from">Loading data…</span>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="btn primary" id="routeBtn" type="submit" form="routeForm">
+          <svg viewBox="0 0 24 24"><path d="M21.71 11.29 12.71 2.29a1 1 0 0 0-1.42 0l-9 9a1 1 0 0 0 0 1.42l9 9a1 1 0 0 0 1.42 0l9-9a1 1 0 0 0 0-1.42ZM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5Z"/></svg>
+          Directions
+        </button>
+        <button class="btn" id="driveBtn" type="button">
+          <svg viewBox="0 0 24 24"><path d="M18.92 6.01A1.5 1.5 0 0 0 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8l-2.08-5.99ZM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM5 11l1.5-4.5h11L19 11H5Z"/></svg>
+          Free drive
+        </button>
+      </div>
+      <p class="hint">Long-press the map to drop a start, then a destination.</p>
+    </div>
+
+    <div id="result" hidden>
+      <div class="sheetHead">
+        <div id="gradePill" class="pill">–</div>
+        <div class="grow">
+          <h1 id="gradeText">Route risk</h1>
+          <div id="routeMeta" class="muted"></div>
+        </div>
+        <button id="shareBtn" class="close" aria-label="Share route card" title="Share">
+          <svg viewBox="0 0 24 24"><path d="M16 5l-1.42 1.42-1.59-1.59V16h-1.98V4.83L9.42 6.42 8 5l4-4 4 4Zm4 5v11a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h3v2H6v11h12V10h-3V8h3a2 2 0 0 1 2 2Z"/></svg>
+        </button>
+        <button id="clearBtn" class="close" aria-label="Close route">
+          <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+        </button>
+      </div>
+      <div id="options" class="options" hidden></div>
+      <div class="actions">
+        <button class="btn go" id="startBtn">
+          <svg viewBox="0 0 24 24"><path d="M12 2 4.5 20.29l.71.71L12 18l6.79 3 .71-.71L12 2Z"/></svg>
+          Start
+        </button>
+        <button class="btn" id="simBtn">Simulate</button>
+        <button class="btn" id="kmlBtn">Export</button>
+      </div>
+      <div class="strip" id="strip" aria-label="Cop activity along the route, from start to finish"></div>
+      <div class="ticks" id="stripTicks" aria-hidden="true"></div>
+      <div class="stripLabels"><span id="stripA">A</span><span id="stripB">B</span></div>
+      <h2>Hottest zones on this route</h2>
+      <ol id="zoneList"></ol>
+      <p id="osmNote" class="muted small"></p>
+      <p class="muted small">"Export" saves a file for Google My Maps so the zones show inside the Google Maps app (Saved → Maps).</p>
+    </div>
+  </section>
+
+  <!-- Navigation HUD -->
+  <section id="hud" hidden>
+    <div id="hudBanner" class="clear">
+      <svg class="hudIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4Z"/></svg>
+      <div>
+        <strong id="hudState">All clear</strong>
+        <span id="hudNext">No zones nearby</span>
+      </div>
+    </div>
+    <div class="hudTools">
+      <button id="muteBtn" class="tool" aria-label="Mute voice">
+        <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3A4.5 4.5 0 0 0 14 7.97v8.05c1.48-.73 2.5-2.25 2.5-4.02ZM14 3.23v2.06a7 7 0 0 1 0 13.42v2.06A9 9 0 0 0 14 3.23Z"/></svg>
+      </button>
+      <button id="micBtn" class="tool" aria-label="Voice reporting: say cop here" title='Say "cop here"'>
+        <svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-1.7Z"/></svg>
+      </button>
+      <button id="endDriveBtn" class="tool end" aria-label="End drive">
+        <svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg>
+      </button>
+    </div>
+    <div class="hudBottom">
+      <div class="speedGroup">
+        <div id="speedBox" class="speed">
+          <div class="pxfire" aria-hidden="true"></div>
+          <div class="pxsmoke" aria-hidden="true"></div>
+          <b id="hudSpeed">--</b><small>mph</small>
+        </div>
+        <div id="limitSign" class="limit" hidden><small>SPEED</small><small>LIMIT</small><b id="limitNum">--</b></div>
+      </div>
+      <div class="copWrap">
+        <button id="copHereBtn" class="cop" aria-label="Report a cop here. Hold if you got pulled over"><span class="face report"><svg viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4Z"/></svg><span>Cop here</span></span><span class="face undo"><svg viewBox="0 0 24 24"><path d="M7 7h9.5a4.5 4.5 0 0 1 0 9H13v-2h3.5a2.5 2.5 0 0 0 0-5H7v3L2.5 8 7 4v3Zm10 10H7.5a4.5 4.5 0 0 1 0-9H11v2H7.5a2.5 2.5 0 0 0 0 5H17v-3l4.5 4-4.5 4v-3Z"/></svg><span>Undo</span></span></button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Driving detected -->
+  <section id="drivePrompt" class="prompt" hidden>
+    <div class="promptCard">
+      <svg viewBox="0 0 24 24" class="promptIcon"><path d="M18.92 6.01A1.5 1.5 0 0 0 17.5 5h-11c-.66 0-1.21.42-1.42 1.01L3 12v8a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-1h12v1a1 1 0 0 0 1 1h1a1 1 0 0 0 1-1v-8l-2.08-5.99ZM6.5 16a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Zm11 0a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3ZM5 11l1.5-4.5h11L19 11H5Z"/></svg>
+      <h1>Driving detected</h1>
+      <p class="muted">Start the cop tracker? You'll hear a heads-up before every cop zone, no route needed.</p>
+      <button id="dpStart" class="btn go big">Start cop tracker</button>
+      <button id="dpRoute" class="btn">Plan a route first</button>
+      <button id="dpNo" class="btn ghost">Not now</button>
+    </div>
+  </section>
+
+  <!-- Paste a Google Maps link -->
+  <dialog id="importDlg">
+    <form id="importForm">
+      <div class="sheetHead"><h1 class="grow">Copy from Google Maps</h1>
+        <button type="button" class="close" onclick="this.closest('dialog').close()" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg></button>
+      </div>
+      <p class="muted small">In Google Maps, get directions, tap <b>Share</b>, copy the link, and paste it here. Start, stops and destination come across.
+        On Android you can also share it straight to Cannonball.</p>
+      <div class="inrow"><input id="importText" placeholder="https://maps.app.goo.gl/… or google.com/maps/dir/…" aria-label="Google Maps link"></div>
+      <div class="actions" style="margin-top:12px"><button class="btn primary" type="submit">Use these directions</button></div>
+    </form>
+  </dialog>
+
+  <!-- Settings / layers -->
+  <dialog id="settings" class="full">
+    <form method="dialog">
+      <div class="sheetHead"><h1 class="grow">Layers and settings</h1>
+        <button class="close" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg></button>
+      </div>
+      <h2>Appearance</h2>
+      <div class="group">
+        <div class="file"><span>Palette</span>
+          <div class="swatches" id="palSwatches">
+            <button type="button" data-pal="ios"><i style="--a:#2f7cf6;--b:#f2f2f7"></i><span>iOS</span></button>
+            <button type="button" data-pal="android"><i style="--a:#1a73e8;--b:#e8f0fe"></i><span>Android</span></button>
+            <button type="button" data-pal="pastel"><i style="--a:#e0679a;--b:#f3ecfb"></i><span>Pastel</span></button>
+            <button type="button" data-pal="redline"><i style="--a:#c8102e;--b:#1f2328"></i><span>Redline</span></button>
+          </div></div>
+        <label class="check"><span>Theme</span><select id="optTheme"><option value="auto">Automatic</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+      </div>
+      <h2>Display and motion</h2>
+      <div class="group">
+        <label class="check"><span>Map movement</span>
+          <select id="optMotion"><option value="full">Turns with me</option><option value="reduced">North up, still</option></select></label>
+        <label class="check"><span>Display style</span>
+          <select id="optFx"><option value="standard">Standard Display</option><option value="enhanced">Enhanced Visual Effects</option></select></label>
+      </div>
+      <h2>Permissions</h2>
+      <div class="group">
+        <label class="check"><span>Speed readout</span><input type="checkbox" id="optSpeed" checked></label>
+        <label class="check"><span>Notifications</span><input type="checkbox" id="optNotify" checked></label>
+      </div>
+      <h2>Map layers</h2>
+      <div class="group">
+        <label class="check"><span>Stop heat map</span><input type="checkbox" id="optHeat" checked></label>
+        <label class="check"><span>Cop zone circles</span><input type="checkbox" id="optZones" checked></label>
+        <label class="check"><span>Speed-limit drops</span><input type="checkbox" id="optOsm" checked></label>
+        <label class="check"><span>My "cop here" reports</span><input type="checkbox" id="optMine" checked></label>
+      </div>
+      <h2>Alerts</h2>
+      <div class="group">
+        <label class="check"><span>Spoken alerts</span><input type="checkbox" id="optVoice" checked></label>
+        <label class="check"><span>Voice commands while driving<br><small class="muted">Listens for key words only. Nothing is recorded.</small></span><input type="checkbox" id="optMic"></label>
+        <label class="check"><span>Weight by time of day</span><input type="checkbox" id="optTime" checked></label>
+        <label class="check"><span>Warn me ahead</span>
+          <select id="optDist">
+            <option value="400">0.25 mi</option>
+            <option value="800" selected>0.5 mi</option>
+            <option value="1600">1 mi</option>
+          </select>
+        </label>
+      </div>
+      <h2>When I start driving</h2>
+      <div class="group">
+        <label class="check"><span>Ask to start the cop tracker</span><input type="checkbox" id="optDrivePrompt" checked></label>
+        <details class="howto"><summary>Set up the car-Bluetooth text</summary>
+          <p><b>iPhone:</b> Shortcuts app → Automation → New → <i>Bluetooth</i> → pick your car → Run immediately →
+            action <i>Get contents of URL</i>: <code>https://YOUR-SERVER/drive-start?token=YOUR-TOKEN</code>.
+            You get a text: "Driving detected. Start the cop tracker?" with a one-tap link.</p>
+          <p><b>Android:</b> Settings → Modes and Routines (or Tasker) → If <i>Bluetooth device connected</i> = your car →
+            Then <i>Open website</i> the same address, or open this app with <code>?drive=1</code>.</p>
+          <p><b>When you park:</b> add a second automation for <i>Bluetooth disconnected</i> → <i>Open URL</i> <code>https://YOUR-APP/?drive=end</code>. It opens the Previous drive review so you can remove spots that were wrong.</p>
+          <p class="muted">Turn the switch above off to skip the question. Delete the automation to stop the texts.</p>
+        </details>
+      </div>
+      <h2>Shared reports</h2>
+      <div class="group">
+        <label class="file"><span>Report server</span><small class="muted">Shares reports with other drivers.</small>
+          <input id="optServer" type="url" placeholder="https://your-server.example.com" class="field"></label>
+        <label class="file"><span>Server key</span><input id="optToken" type="password" autocomplete="off" class="field"></label>
+      </div>
+      <section id="scoutSec" hidden>
+        <h2>Scout badges</h2>
+        <div class="group">
+          <div class="file" id="acctIn" hidden>
+            <span class="muted small">Your code (tap to copy)</span>
+            <button type="button" class="code" id="acctCode"></button>
+            <span id="acctLine"></span>
+            <div id="badgeList" class="badges"></div>
+            <div class="actions"><button class="btn" type="button" id="acctLogoffBtn">Log off</button>
+            <button class="btn" type="button" id="acctDelBtn">Delete account</button></div>
+          </div>
+          <div class="file" id="acctOut">
+            <span id="acctOutLine">Earn badges when drivers confirm your reports.</span>
+            <div id="badgeListLocal" class="badges"></div>
+            <div class="actions"><button class="btn go" type="button" id="acctBtn">Create new account</button></div>
+            <div id="loginRow" hidden>
+              <input id="acctLoginCode" class="field code" placeholder="TR-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+              <div class="actions"><button class="btn" type="button" id="acctLoginBtn">Log back in</button></div>
+            </div>
+            <small class="muted">No email or phone. Just a code.</small>
+          </div>
+        </div>
+      </section>
+      <section id="warnSec" hidden>
+        <h2>Warnings</h2>
+        <div class="group"><div class="file"><span>Your highest average speeds between towns.</span>
+          <div class="actions"><button class="btn" type="button" id="warnOpenBtn">Open</button></div></div></div>
+      </section>
+      <h2>Data</h2>
+      <div class="group">
+        <label class="file"><span>Load my own hotspot data</span><small class="muted">.json from the pipeline, or a .csv with lat and lng columns</small>
+          <input type="file" id="optFile" accept=".json,.csv"></label>
+        <div class="file"><span id="mineCount" class="muted"></span>
+          <div class="actions"><button class="btn" type="button" id="exportMineBtn">Export my reports</button>
+          <button class="btn" type="button" id="clearMineBtn">Delete my reports</button></div></div>
+      </div>
+      <p class="muted small">Keep your eyes on the road.</p>
+    </form>
+  </dialog>
+
+  <dialog id="codeDlg">
+    <form method="dialog" class="codeCard" id="codeForm">
+      <h1>Your account code</h1>
+      <div class="code big" id="codeBig"></div>
+      <p id="codeCopied" class="muted">Tap Copy again to copy it. Optional: it is always in Settings.</p>
+      <p class="small muted">It is the only way back into this account. We never ask for email or phone, so we cannot recover it for you.</p>
+      <h3 class="nameHead">Your community name</h3>
+      <div class="code nameShow" id="nameShow"></div>
+      <button class="btn linkish" type="button" id="namePersBtn">Personalize your name</button>
+      <div id="namePers" hidden>
+        <p class="small muted">Make it fun, and do not use your real name. Cannonball does not condone speeding, and names that look like real people or mention speeds are not allowed.</p>
+        <input id="nameInput" class="field" maxlength="24" autocomplete="off" placeholder="">
+        <p class="small nameErr" id="nameErr" hidden></p>
+        <div class="actions"><button class="btn" type="button" id="nameDiceBtn">Shuffle</button><button class="btn go" type="button" id="nameSaveBtn">Save name</button></div>
+      </div>
+      <div class="actions"><button class="btn" type="button" id="codeCopyBtn">Copy again</button><button class="btn go" type="button" id="codeNextBtn">Done</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="reviewDlg">
+    <form method="dialog" id="reviewForm">
+      <h1>Last drive</h1>
+      <p class="swipeHint"><span class="bad">← Remove</span><span class="good">Keep →</span></p>
+      <div id="reviewSeen"></div>
+      <div id="reviewStops"></div>
+      <div class="actions"><button class="btn go" type="submit">Done</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="warnDlg" class="full">
+    <form method="dialog" class="warnBody">
+      <div class="sheetHead"><h1 class="grow">Warnings</h1><button class="close" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg></button></div>
+      <div class="seg" id="warnSort">
+        <label><input type="radio" name="ws" value="taken"><span>Most taken</span></label>
+        <label><input type="radio" name="ws" value="fast"><span>Fastest</span></label>
+        <label><input type="radio" name="ws" value="long"><span>Longest</span></label>
+      </div>
+      <div id="warnList"></div>
+      <div class="warnEnd" id="warnEnd">
+        <p>These figures are estimates from your phone's GPS, not a measured vehicle speed. They can be inaccurate, and they do not show who was driving or whose vehicle it was. They are not evidence of speeding.</p>
+        <button class="btn danger" type="button" id="warnDelBtn">Delete everything</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="strikeDlg">
+    <form method="dialog" class="codeCard">
+      <h1>Three strikes</h1>
+      <p>You have driven 25% or more over the limit on three separate occasions. Cannonball now keeps a permanent record of your highest average speeds. You can find it under Settings, Warnings.</p>
+      <div class="actions"><button class="btn go" value="ok">Understood</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="stretchDlg" class="full">
+    <form method="dialog" class="warnBody">
+      <div class="sheetHead"><h1 class="grow" id="stTitle"></h1><button class="close" value="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41Z"/></svg></button></div>
+      <div id="stBody"></div>
+    </form>
+  </dialog>
+
+  <div id="intro" hidden>
+    <div class="introDots" id="introDots"></div>
+    <div class="icardWrap">
+      <div class="stamp ok">Accepted</div><div class="stamp no">Declined</div>
+      <div class="icardBox" id="introCard">
+        <section class="icard" data-card="0">
+          <div class="locBar" id="locLine">Locating your GPS position...</div>
+          <div class="termsWrap"><div class="termsScroll" id="termsScroll">
+            <h3>Terms of use</h3><p class="sum"><b>In short:</b> Cannonball is an information tool, not a guarantee. You are responsible for driving safely and legally. It does not store your name, email address or phone number. You can delete your records at any time. The full terms follow.</p><h4>1. What Cannonball is</h4><p>Cannonball is an information tool. It shows where traffic stops have historically been most common, suggests routes, and gives spoken notice as you approach those areas.</p><h4>2. Accuracy</h4><p>Stop data is historical and does not show where an officer is now. Reports from other drivers are unverified and may be wrong or out of date. Routes, times and speed limits come from third-party map data and may be inaccurate.</p><h4>3. Estimates</h4><p>Speeds, distances and times are estimates from your phone's GPS. They are not a measured vehicle speed and are not evidence of any speed, location or event. They do not show who was driving.</p><h4>4. Your responsibility</h4><p>You alone are responsible for how you drive and for obeying all traffic laws. Cannonball does not recommend, reward or excuse speeding, and cannot prevent a stop or a citation. Do not rely on it to avoid enforcement. You must be of legal driving age to use Cannonball, and you must not submit false reports.</p><h4>5. Hands-free use</h4><p>Set your route before you drive. Use voice commands while moving. Never handle the phone during a traffic stop. Review and edit reports after you park.</p><h4>6. No warranty</h4><p>Cannonball is provided as is and as available, without warranties of any kind, express or implied, including accuracy, reliability, availability and fitness for a particular purpose.</p><h4>7. Limitation of liability</h4><p>To the fullest extent the law allows, the creators are not liable for any ticket, fine, accident, injury, property damage or other loss that arises from use of or reliance on the app.</p><h4>8. Not affiliated</h4><p>Cannonball has no connection to any law enforcement agency or government body.</p><h4>9. Location and data</h4><p>Cannonball uses your phone's GPS while it is open to show your position and warn you. Your trips and speed are not uploaded. A report shares a location rounded to about 30 feet, its type and its time, and nothing that identifies you. Accounts are optional and are a random code and a community name.</p><h4>10. Third-party services</h4><p>Maps, routing, address search and speech recognition are provided by outside services (your phone's speech service turns speech into text, and Cannonball keeps none of it) under their own terms and privacy policies.</p><h4>11. Your control</h4><p>You can remove reports, log off, or delete your account and saved records at any time in the app.</p><h4>12. Speed records and your code</h4><p>Speed records are not stored on your phone. If you create an account, the highest average speed for each town-to-town stretch you drive, with its distance, how many times you drove it and your strike count, is stored on the Cannonball server under your account code. No route, location trace or time is stored with it. Anyone who has your account code can sign in and see that record, so keep the code private. Speeds are estimates from GPS and are not evidence of any violation. You can delete the record, or the whole account, at any time. Records may be disclosed if the law requires it. Without an account, no speed record is kept anywhere.</p><h4>13. How information is used</h4><p>Cannonball does not store your personal data. It does not collect your name, email address, phone number or phone records, or who you are as a person. The limited information it does collect, such as rounded report locations and the speed records described above, is used only to improve the app and to make better calculations inside the app. Cannonball does not sell this information, does not share it for payment, and does not use it to earn money.</p><h4>14. Changes and governing law</h4><p>These terms may change. Continued use means you accept the updated terms. They are governed by the laws of the State of Texas.</p>
+            <h4>State driving rules</h4><div id="stateRules"></div>
+            <p class="end">End of terms</p>
+          </div><div class="fadeCue" id="fadeCue"><svg viewBox="0 0 24 24"><path d="M5.5 8.5 12 15l6.5-6.5-1.4-1.4L12 12.2 6.9 7.1z"/></svg></div></div>
+          <p class="hint" id="termsHint">Scroll to the end to continue</p>
+          <div class="actions"><button class="btn" type="button" data-act="decline">Decline</button><button class="btn go" type="button" data-act="accept" id="termsAccept" disabled>Accept</button></div>
+        </section>
+        <section class="icard" data-card="1" hidden>
+          <h2>Voice and permissions</h2>
+          <p class="small">Choose what Cannonball may use. You can change any of these later in Settings.</p>
+          <div class="toggles">
+            <label class="row"><span>Voice commands<small>Listens for the key words "cop", "pulled over", "accident" and "undo". Nothing is recorded.</small></span><input type="checkbox" id="tgMic" checked></label>
+            <label class="row"><span>Spoken alerts<small>Reads warnings aloud through the speaker.</small></span><input type="checkbox" id="tgVoice" checked></label>
+            <label class="row"><span>Speed readout<small>Shows your speed and the posted limit.</small></span><input type="checkbox" id="tgSpeed" checked></label>
+            <label class="row"><span>Notifications<small>Tells you when a cop zone is near.</small></span><input type="checkbox" id="tgNotify" checked></label>
+            <label class="row"><span>Map turns with me<small>Rotates the map to match your heading.</small></span><input type="checkbox" id="tgMotion" checked></label>
+            <label class="row"><span>Flame display<small>Decoration only. Not a safe or permitted speed.</small></span><input type="checkbox" id="tgFx"></label>
+          <p class="tiny muted">Location is required, so it has no switch. Cannonball does not record or save audio, and voice pauses during calls and voice assistants.</p>
+          </div>
+          <div class="actions"><button class="btn go" type="button" data-act="next">Continue</button></div>
+        </section>
+        <section class="icard" data-card="2" hidden>
+          <h2>Account</h2>
+          <p class="small">An account is a random code and a community name. No email, no phone. You earn Scout badges when other drivers confirm your reports. Your Warnings record is kept under this code on the server, never on this phone, so keep the code private. Without an account, Warnings is not available.</p>
+          <h3 class="nameHead">Account code</h3>
+          <div class="field nameShow codeBox" id="icCode" aria-label="Account code"></div>
+          <p class="small muted">Your code is generated for you and cannot be changed. It is always available in Settings, so there is no need to copy it now.</p>
+          <h3 class="nameHead">Your community name</h3>
+          <input id="icName" class="field nameShow" maxlength="24" autocomplete="off" spellcheck="false" aria-label="Community name">
+          <p class="small nameRule" id="icRule" hidden>Do not use your real name. Cannonball does not condone speeding. Names that resemble real people, or that refer to racing or speed, are not permitted and will be rejected. Choose something fun.</p>
+          <p class="small nameErr" id="icErr" hidden></p>
+          <div class="actions"><button class="btn" type="button" data-act="finish">Skip</button><button class="btn go" type="button" data-act="account">Create account</button></div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+</main>
+
+<script src="vendor/leaflet.js"></script>
+<script src="vendor/leaflet-rotate.js"></script>
+<script src="vendor/maplibre-gl.js"></script>
+<script src="vendor/leaflet-heat.js"></script>
+<script src="places.js"></script>
+<script src="js/00-core.js"></script>
+<script src="js/10-map.js"></script>
+<script src="js/20-routing.js"></script>
+<script src="js/30-drive.js"></script>
+<script src="js/40-reports.js"></script>
+<script src="js/50-warnings.js"></script>
+<script src="js/60-account.js"></script>
+<script src="js/70-intro.js"></script>
+<script src="js/80-extras.js"></script>
+<script src="js/90-ui.js"></script>
+</body>
+</html>

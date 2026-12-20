@@ -1,0 +1,239 @@
+'use strict';
+/* Cannonball, part 3 of 10: Geocoding, routing and mile markers.
+ * Scripts load in this order (see index.html) and share one global scope, so later files can use earlier ones. */
+// ---------- geocoding ----------
+async function geocode(q) {
+  q = q.trim();
+  const ll = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (ll) return { p: [+ll[1], +ll[2]], label: q };
+  if (q.toLowerCase() === 'my location') return { p: await myLocation(), label: 'My location' };
+  const key = Object.keys(PLACES).find(k => k.toLowerCase() === q.toLowerCase().replace(/,?\s*(tx|texas)$/, ''));
+  if (key) return { p: PLACES[key], label: key };
+  const url = 'https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=us&viewbox=-106.7,36.6,-93.5,25.8&q=' + encodeURIComponent(q);
+  const r = await fetch(url, { headers: { 'Accept-Language': 'en' } });
+  const j = await r.json();
+  if (!j[0]) throw new Error(`Couldn't find "${q}"`);
+  return { p: [+j[0].lat, +j[0].lon], label: j[0].display_name.split(',').slice(0, 2).join(',') };
+}
+function myLocation() {
+  return new Promise((ok, no) => navigator.geolocation
+    ? navigator.geolocation.getCurrentPosition(p => ok([p.coords.latitude, p.coords.longitude]), () => no(new Error('Location permission denied')), { enableHighAccuracy: true, timeout: 15000 })
+    : no(new Error('No GPS on this device')));
+}
+
+function fitPad() {
+  const wide = innerWidth >= 900;
+  return { paddingTopLeft: [wide ? 420 : 30, wide ? 40 : 150], paddingBottomRight: [wide ? 40 : 30, wide ? 40 : Math.round(innerHeight * 0.52) + 20] };
+}
+// ---------- routing: up to 4 options, including the one with the fewest cop spots ----------
+const OSRM = 'https://router.project-osrm.org/route/v1/driving/';
+async function osrm(points, alts) {
+  const url = OSRM + points.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';') + `?overview=full&geometries=geojson${alts ? '&alternatives=3' : ''}`;
+  const j = await (await fetch(url)).json();
+  if (j.code !== 'Ok') throw new Error(j.message || j.code);
+  return j.routes.map(r => ({ coords: r.geometry.coordinates.map(c => [c[1], c[0]]), secs: r.duration, real: true }));
+}
+function offsetPt(p, brg, m) { // point m meters from p on bearing brg
+  const d = m / R, b = rad(brg), la = rad(p[0]), lo = rad(p[1]);
+  const la2 = Math.asin(Math.sin(la) * Math.cos(d) + Math.cos(la) * Math.sin(d) * Math.cos(b));
+  const lo2 = lo + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(la), Math.cos(d) - Math.sin(la) * Math.sin(la2));
+  return [la2 * 180 / Math.PI, lo2 * 180 / Math.PI];
+}
+function similar(a, b) { // share > 85% of their path
+  const g = new Grid(b.samples.map(s => ({ lat: s.p[0], lng: s.p[1] })));
+  const pts = a.samples.filter((_, i) => i % 4 === 0);
+  return pts.filter(s => g.near(s.p[0], s.p[1], 300).length).length / pts.length > 0.85;
+}
+async function getOptions(points) {
+  let opts;
+  try { opts = await osrm(points, points.length === 2); }
+  catch (e) {
+    console.warn('routing failed, using straight line', e);
+    toast('Routing service unreachable, showing a straight line');
+    const r = { coords: points, secs: null, real: false }; analyze(r); return [r];
+  }
+  opts.forEach(analyze);
+  const base = opts[0];
+  if (points.length === 2 && base.zones.length) {
+    // try detours around the two hottest spots of the fastest route, on both sides
+    const tries = [];
+    for (const rz of [...base.zones].sort((a, b) => b.z.n - a.z.n).slice(0, 2)) {
+      const i = base.samples.findIndex(s => s.d >= rz.d);
+      const a = base.samples[Math.max(0, i - 8)].p, b = base.samples[Math.min(base.samples.length - 1, i + 8)].p;
+      for (const side of [90, -90]) tries.push(offsetPt([rz.z.lat, rz.z.lng], bearing(a, b) + side, 9000));
+    }
+    const extra = await Promise.allSettled(tries.map(v => osrm([points[0], v, points[1]], false)));
+    for (const x of extra) if (x.status === 'fulfilled') {
+      const r = x.value[0]; analyze(r);
+      if (r.secs < base.secs * 1.4) opts.push(r);
+    }
+  }
+  const out = [];
+  for (const r of opts.sort((a, b) => a.secs - b.secs)) if (!out.some(o => similar(o, r))) out.push(r);
+  const calm = out.reduce((a, b) => b.cop < a.cop ? b : a);
+  out[0].tag = 'Fastest';
+  if (calm !== out[0]) calm.tag = 'Fewest cops';
+  const keep = out.slice(0, 4);
+  if (!keep.includes(calm)) keep[3] = calm;
+  return keep;
+}
+
+async function planRoute(ev) {
+  ev?.preventDefault();
+  const btn = $('routeBtn');
+  btn.disabled = true; btn.classList.add('busy');
+  try {
+    const stops = await Promise.all([$('from').value, ...viaStops, $('to').value].map(geocode));
+    const A = stops[0], B = stops[stops.length - 1];
+    const options = await getOptions(stops.map(s => s.p));
+    for (const o of options) Object.assign(o, { A, B, options });
+    selectRoute(options[0], true);
+  } catch (e) { toast(e.message); } finally { btn.disabled = false; btn.classList.remove('busy'); }
+}
+function selectRoute(r, fit) {
+  route = r; heatAt = null;
+  renderResult(); drawRoute(); heatCorridor();
+  if (fit) map.fitBounds(L.latLngBounds(route.options.flatMap(o => o.coords)), fitPad());
+  if (!route.road) fetchRoadInfo(); // async: speed limits, highway names, exits
+  else drawDrops();
+}
+
+function analyze(r) {
+  const samples = resample(r.coords, 250);
+  r.samples = samples;
+  r.len = samples[samples.length - 1].d;
+  // zones the route passes through (closest approach < zone radius + 150 m)
+  const best = new Map();
+  for (const s of samples) for (const z of zoneGrid.near(s.p[0], s.p[1], 1100)) {
+    const d = dist(s.p, [z.lat, z.lng]);
+    if (d <= z.r + 150 && (!best.has(z.id) || d < best.get(z.id).off)) best.set(z.id, { z, d: s.d, off: d });
+  }
+  r.zones = [...best.values()].sort((a, b) => a.d - b.d);
+  // risk strip: 40 equal chunks, heat of stop cells within 400 m
+  const N = 40, chunk = new Array(N).fill(0);
+  for (const s of samples) {
+    const i = Math.min(N - 1, Math.floor(s.d / r.len * N));
+    for (const c of cellGrid.near(s.p[0], s.p[1], 400)) chunk[i] += c.n * timeFactor(c.bins);
+  }
+  const per = r.len / N / 250;
+  r.chunks = chunk.map(v => v / Math.max(1, per));
+  r.cop = r.zones.reduce((a, { z }) => a + z.n * timeFactor(z.bins), 0);
+  r.perMile = r.cop / Math.max(1, r.len / M_PER_MI);
+  r.corr = null;
+}
+function scoreRoute() { (route.options || [route]).forEach(analyze); renderResult(); drawRoute(); heatCorridor(); }
+
+function chunkColor(v) {
+  const l = v / maxStops;
+  return l > 0.35 ? COLORS.rose : l > 0.15 ? COLORS.peach : l > 0.04 ? COLORS.butter : COLORS.mint;
+}
+function drawRoute() {
+  routeLayer.clearLayers();
+  for (const o of route.options || []) if (o !== route) {
+    L.polyline(o.coords, { color: '#ffffff', weight: 9, opacity: 0.9 }).addTo(routeLayer);
+    L.polyline(o.coords, { color: '#8fa3bf', weight: 6, opacity: 1 }).on('click', () => selectRoute(o)).addTo(routeLayer);
+  }
+  const s = route.samples, N = route.chunks.length;
+  // road-style line: dark casing, white edge, then risk-colored segments (like traffic colors)
+  L.polyline(route.coords, { color: '#1b3d7a', weight: 13, opacity: 0.25, lineJoin: 'round' }).addTo(routeLayer);
+  L.polyline(route.coords, { color: '#ffffff', weight: 10, opacity: 1, lineJoin: 'round' }).addTo(routeLayer);
+  for (let i = 0; i < N; i++) {
+    const seg = s.filter(x => x.d >= route.len * i / N && x.d <= route.len * (i + 1) / N + 250).map(x => x.p);
+    const c = route.chunks[i] / maxStops > 0.04 ? chunkColor(route.chunks[i]) : COLORS.lav; // quiet stretches stay blue
+    if (seg.length > 1) L.polyline(seg, { color: c, weight: 6.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+  }
+  pinA?.remove(); pinB?.remove();
+  pinA = L.marker(route.A.p, { icon: L.divIcon({ className: '', html: '<div class="startDot"></div>', iconSize: [18, 18] }) }).addTo(routeLayer);
+  pinB = pin(...route.B.p, '', COLORS.rose).addTo(routeLayer);
+  drawMiles();
+}
+
+// ---------- mile markers along the route ----------
+// Zoomed in: every mile, always visible. Zoomed out: faint, then hidden, except the three markers
+// around each hot spot (1 before, at it, 1 after). While driving they fade in as you get closer.
+function hotSpots() { // one marker per hot cluster (skip ones within 3 mi of a hotter neighbour)
+  const hs = route.zones.filter(({ z }) => z.level > HOT).sort((a, b) => b.z.n - a.z.n), keep = [];
+  for (const h of hs) if (!keep.some(k => Math.abs(k.d - h.d) < 3 * M_PER_MI)) keep.push(h);
+  return keep.map(({ d }) => Math.round(d / M_PER_MI));
+}
+function drawMiles() {
+  mileLayer.clearLayers(); mileMarks = [];
+  const pts = resample(route.coords, M_PER_MI), hot = new Map();
+  for (const m of hotSpots()) { hot.set(m, 'at'); for (const k of [m - 1, m + 1]) if (!hot.has(k)) hot.set(k, 'side'); }
+  pts.forEach((s, i) => {
+    if (i === 0 || i === pts.length - 1) return;
+    const h = hot.get(i), cls = ['mm', i % 5 ? '' : 'm5', i % 10 ? '' : 'm10', h ? 'hot ' + h : ''].join(' ');
+    const mk = L.marker(s.p, { interactive: false, keyboard: false, zIndexOffset: h === 'at' ? 600 : h ? 500 : 0,
+      icon: L.divIcon({ className: '', iconSize: null, html: `<div class="${cls}">${i}</div>` }) }).addTo(mileLayer);
+    mileMarks.push({ mk, p: s.p, hot: !!h });
+  });
+  mileZoom();
+}
+function mileZoom() {
+  const z = map.getZoom(), el = map.getContainer();
+  el.dataset.mz = document.body.classList.contains('driving') ? 'drive' : z >= 12 ? 'near' : z >= 10 ? 'mid' : 'far';
+  declutter();
+}
+// labels never pile up: when two collide, the more important one stays (hot center > hot side > every 10 > every 5 > 1)
+function declutter() {
+  const rank = m => { const c = m.mk.getElement()?.firstChild?.className || ''; return c.includes('at') ? 5 : c.includes('hot') ? 4 : c.includes('m10') ? 3 : c.includes('m5') ? 2 : 1; };
+  const shown = [], size = map.getContainer().dataset.mz === 'near' ? 30 : 46;
+  for (const m of [...mileMarks].sort((a, b) => rank(b) - rank(a))) {
+    const el = m.mk.getElement(); if (!el) continue;
+    const pt = map.latLngToContainerPoint(m.p);
+    const hit = shown.some(q => Math.abs(q.x - pt.x) < size && Math.abs(q.y - pt.y) < 24);
+    el.classList.toggle('clash', hit);
+    if (!hit && getComputedStyle(el.firstChild).opacity !== '0') shown.push(pt);
+  }
+}
+map.on('zoomend', mileZoom);
+function fadeMiles(here) { // drive mode: clear up close, faint far away
+  for (const m of mileMarks) {
+    const el = m.mk.getElement(); if (!el) continue;
+    const d = dist(here, m.p) / M_PER_MI;
+    el.style.opacity = d > 12 ? 0 : Math.max(m.hot ? 0.35 : 0.12, Math.min(1, 1.15 - d / 6)).toFixed(2);
+  }
+}
+
+const HOT = 0.6; // top tier of zones = "hot"
+const zoneLabel = rz => rz.label || rz.z.name;
+function renderResult() {
+  $('result').hidden = false; $('explore').hidden = true;
+  if (!document.body.classList.contains('driving') && sheetState === 'peek') setSheet('half');
+  const pm = route.perMile, n = route.zones.length, hot = route.zones.filter(({ z }) => z.level > HOT).length;
+  $('gradePill').innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4Z"/></svg>'; $('gradePill').className = 'pill ' + (pm < 2 ? '' : pm < 6 ? 'g2' : pm < 14 ? 'g3' : 'g4');
+  $('gradeText').textContent = n ? `${n} cop spot${n === 1 ? '' : 's'} on this drive` : 'No cop spots on this drive';
+  const mi = route.len / M_PER_MI, mins = route.secs ? Math.round(route.secs / 60) : null;
+  const t = mins == null ? '' : mins < 60 ? ` · ${mins} min` : ` · ${Math.floor(mins / 60)} h ${mins % 60} min`;
+  $('routeMeta').textContent = `${hot ? hot + ' hot · ' : ''}${mi.toFixed(0)} mi${t}`;
+  // strip: risk colors + hot-spot pins + mile ticks
+  const step = [1, 2, 5, 10, 20, 25, 50].find(x => mi / x <= 12) || 100;
+  let ticks = '';
+  for (let m = step; (mi - m) / mi > 0.12; m += step) ticks += `<span style="left:${(m / mi * 100).toFixed(2)}%">${m}</span>`;
+  const pins = route.zones.filter(({ z }) => z.level > HOT).map(({ d }) => `<b style="left:${(d / route.len * 100).toFixed(2)}%"></b>`).join('');
+  $('strip').innerHTML = route.chunks.map(v => `<i style="background:${chunkColor(v)}"></i>`).join('') + pins;
+  $('stripTicks').innerHTML = '<span style="left:0">0</span>' + ticks + `<span style="left:100%">${mi.toFixed(0)} mi</span>`;
+  $('stripA').textContent = route.A.label; $('stripB').textContent = route.B.label;
+  const opts = route.options || [route];
+  $('options').hidden = opts.length < 2;
+  $('options').innerHTML = opts.map((o, i) => {
+    const m = o.secs ? Math.round(o.secs / 60) : null, tm = m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
+    const extra = o !== opts[0] && o.secs && opts[0].secs ? ` · +${Math.round((o.secs - opts[0].secs) / 60)} min` : '';
+    return `<button class="opt${o === route ? ' on' : ''}" data-i="${i}"><b>${tm}${extra}</b>
+      <span>${o.zones.length} cop spot${o.zones.length === 1 ? '' : 's'} · ${(o.len / M_PER_MI).toFixed(0)} mi</span>${o.tag ? `<em class="${o.tag === 'Fewest cops' ? 'calm' : ''}">${o.tag}</em>` : ''}</button>`;
+  }).join('');
+  const top = [...route.zones].sort((a, b) => b.z.n * timeFactor(b.z.bins) - a.z.n * timeFactor(a.z.bins)).slice(0, 5);
+  $('zoneList').innerHTML = top.length ? top.map((rz, k) => {
+    const { z, d } = rz, tf = timeFactor(z.bins);
+    return `<li data-id="${z.id}"><span class="dot" style="background:${levelColor(z.level)}">${k + 1}</span>
+      <span><b>${esc(zoneLabel(rz))}</b><small>${z.n.toLocaleString()} stops · ${z.spd}% speeding${tf > 1.2 ? ' · busier now' : ''}</small></span>
+      <span class="mi">mile ${(d / M_PER_MI).toFixed(0)}</span></li>`;
+  }).join('') : '<li><span></span><span>No recorded cop spots on this route.</span></li>';
+}
+$('options').addEventListener('click', e => { const b = e.target.closest('.opt'); if (b) selectRoute(route.options[+b.dataset.i]); });
+$('zoneList').addEventListener('click', e => {
+  const li = e.target.closest('li[data-id]'); if (!li) return;
+  const z = zones[+li.dataset.id];
+  map.setView([z.lat, z.lng], 13);
+  L.popup().setLatLng([z.lat, z.lng]).setContent(zonePopup(z)).openOn(map);
+});

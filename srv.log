@@ -1,0 +1,2 @@
+249 cop zones loaded from /home/user/trap-radar-tx/web/data/hotspots.json
+alert server on :8799

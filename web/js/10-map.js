@@ -1,0 +1,148 @@
+'use strict';
+/* Cannonball, part 2 of 10: Map, hotspot data and heat layer.
+ * Scripts load in this order (see index.html) and share one global scope, so later files can use earlier ones. */
+// ---------- map ----------
+const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+const map = L.map('map', { zoomControl: false, preferCanvas: true, rotate: true, bearing: 0, touchRotate: false, rotateControl: false, shiftKeyRotate: false }).setView([30.6, -97.6], 7);
+L.control.zoom({ position: 'bottomright' }).addTo(map);
+// Base map: OpenFreeMap (free, no key), drawn by MapLibre underneath the Leaflet layers and kept in step
+// with position, zoom and heading. It has buildings and roads sized by type. Plain OSM tiles if the phone can't draw it.
+const ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+let gl = null;
+try {
+  if (!window.maplibregl || !document.createElement('canvas').getContext('webgl2')) throw new Error('no webgl');
+  const c0 = map.getCenter();
+  gl = new maplibregl.Map({ container: 'basemap', style: `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'liberty'}`,
+    interactive: false, attributionControl: false, center: [c0.lng, c0.lat], zoom: map.getZoom() - 1, fadeDuration: 0 });
+  const sync = () => { const c = map.getCenter(); gl.jumpTo({ center: [c.lng, c.lat], zoom: map.getZoom() - 1, bearing: -(map.getBearing?.() || 0) }); };
+  map.on('move zoom rotate viewreset resize', sync);
+  map.on('zoomanim', e => gl.easeTo({ center: [e.center.lng, e.center.lat], zoom: e.zoom - 1, bearing: -(map.getBearing?.() || 0), duration: 250 }));
+  map.on('resize', () => gl.resize());
+  map.attributionControl.addAttribution(ATTR); map.attributionControl.setPrefix(false);
+  map.getContainer().classList.add('overGl');
+} catch (e) {
+  console.warn('vector map unavailable, using raster tiles', e);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+}
+const heat = L.heatLayer([], { radius: 22, blur: 18, minOpacity: 0.12, maxZoom: 12,
+  gradient: { 0.1: 'rgba(246,195,67,0.15)', 0.4: '#f6c343', 0.7: '#ff8a3d', 0.9: '#ff4d6a', 1: '#ff2d55' } }); // brighter = more likely
+const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
+const zoneLayer = L.layerGroup(), routeLayer = L.layerGroup().addTo(map), dropLayer = L.layerGroup(), mineLayer = L.layerGroup();
+let pinA = null, pinB = null, meMarker = null;
+
+function pin(lat, lng, label, color) {
+  return L.marker([lat, lng], { icon: L.divIcon({ className: '', iconSize: [26, 26], iconAnchor: [13, 26],
+    html: `<div class="pin" style="background:${color}"><span>${label}</span></div>` }) });
+}
+function applyLayers() {
+  for (const [on, layer] of [[opt.heat, heat], [opt.zones, zoneLayer], [opt.osm, dropLayer], [opt.mine, mineLayer]])
+    on ? layer.addTo(map) : layer.remove();
+}
+
+// ---------- data ----------
+const hourBin = () => Math.floor(new Date().getHours() / 4);
+function timeFactor(bins) {
+  if (!opt.time || !bins) return 1;
+  const s = bins.reduce((a, b) => a + b, 0);
+  return s ? Math.max(0.3, Math.min(2.5, bins[hourBin()] / (s / 6))) : 1;
+}
+function nearestPlace(lat, lng) {
+  let best = null, bd = Infinity;
+  for (const [name, p] of Object.entries(PLACES)) { const d = dist([lat, lng], p); if (d < bd) { bd = d; best = name; } }
+  if (bd < 3000) return `in ${best}`;
+  return `${fmtMi(bd)} ${compass(bearing(PLACES[best], [lat, lng]))} of ${best}`;
+}
+
+function setData(json, label) {
+  meta = json.meta || {};
+  cells = json.cells.map(c => ({ lat: c[0], lng: c[1], n: c[2], spd: c[3], bins: c[4] }));
+  maxStops = Math.max(1, ...cells.map(c => c.n));
+  cellGrid = new Grid(cells);
+  buildZones();
+  route ? heatCorridor() : heatAll();
+  const b = $('dataBadge');
+  b.textContent = meta.sample ? 'Demo data' : (label || 'Real data');
+  b.classList.toggle('real', !meta.sample);
+  b.title = `${meta.source || ''} · ${cells.length.toLocaleString()} hotspot cells`;
+  if (route) scoreRoute();
+}
+
+// Group busy cells into "zones" (what alerts fire on). Lean: few, meaningful alerts beat many noisy ones.
+function buildZones() {
+  const sorted = [...cells].sort((a, b) => b.n - a.n);
+  const cut = Math.max(12, sorted[Math.floor(sorted.length * 0.15)]?.n || 0); // top ~15% of cells
+  zones = [];
+  const zg = new Grid([]);
+  for (const c of sorted) {
+    if (c.n < cut) break;
+    const hit = zg.near(c.lat, c.lng, 1500)[0];
+    if (hit) {
+      const w = hit.n + c.n;
+      hit.lat = (hit.lat * hit.n + c.lat * c.n) / w; hit.lng = (hit.lng * hit.n + c.lng * c.n) / w;
+      hit.spd = Math.round((hit.spd * hit.n + c.spd * c.n) / w);
+      if (c.bins) hit.bins = hit.bins.map((v, i) => v + c.bins[i]);
+      hit.n = w;
+    } else {
+      const z = { id: zones.length, lat: c.lat, lng: c.lng, n: c.n, spd: c.spd, bins: c.bins ? [...c.bins] : null };
+      zones.push(z); zg.add(z);
+    }
+  }
+  const zmax = Math.max(1, ...zones.map(z => z.n));
+  for (const z of zones) {
+    z.level = z.n / zmax; // 0..1
+    z.r = Math.round(450 + 450 * Math.sqrt(z.level)); // 450..900 m
+    z.name = nearestPlace(z.lat, z.lng);
+  }
+  zoneGrid = new Grid(zones);
+  zoneLayer.clearLayers();
+  for (const z of zones) {
+    L.circle([z.lat, z.lng], { radius: z.r, color: zoneColor(z.level), fillColor: zoneColor(z.level), weight: 3, opacity: 0.95, fillOpacity: 0.3 })
+      .bindPopup(zonePopup(z)).addTo(zoneLayer);
+  }
+  styleZones();
+}
+// zones are drawn on a canvas, so the extra-bold driving look is set here rather than in CSS
+function styleZones() { const d = document.body.classList.contains('driving'); zoneLayer.eachLayer(c => c.setStyle(d ? { weight: 6, fillOpacity: 0.5, opacity: 1 } : { weight: 3, fillOpacity: 0.3, opacity: 0.95 })); }
+// ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
+const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
+const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
+function heatAll() { heat.setLatLngs(cells.map(c => [c.lat, c.lng, heatW(c)])); }
+function corridor(r) { // cell -> distance to route (only cells within 6 km)
+  const best = new Map();
+  for (const s of resample(r.coords, 1000)) for (const c of cellGrid.near(s.p[0], s.p[1], 6000)) {
+    const d = dist(s.p, [c.lat, c.lng]), b = best.get(c);
+    if (b === undefined || d < b) best.set(c, d);
+  }
+  return best;
+}
+function heatCorridor() {
+  route.corr ||= corridor(route);
+  heat.setLatLngs([...route.corr].map(([c, d]) => [c.lat, c.lng, heatW(c) * fade(d, 700, 6000)]).filter(x => x[2] > 0.01));
+}
+let heatAt = null;
+function heatAround(here) {
+  if (heatAt && dist(heatAt, here) < 400) return;
+  heatAt = here;
+  const pts = [];
+  for (const c of cellGrid.near(here[0], here[1], 15000)) {
+    let w = heatW(c) * fade(dist(here, [c.lat, c.lng]), 2500, 15000);
+    if (route?.corr) w *= 0.35 + 0.65 * fade(route.corr.get(c) ?? 9e9, 700, 6000); // keep side roads visible but softer
+    if (w > 0.01) pts.push([c.lat, c.lng, w]);
+  }
+  heat.setLatLngs(pts);
+}
+const zoneColor = l => l > 0.55 ? '#ff1f44' : l > 0.3 ? '#ff7a00' : l > 0.12 ? '#ffc400' : '#ffe14d'; // red = hottest, then orange, then yellow
+const levelColor = l => l > 0.55 ? COLORS.rose : l > 0.3 ? COLORS.peach : l > 0.12 ? COLORS.butter : COLORS.mint;
+function zonePopup(z) {
+  const tf = timeFactor(z.bins);
+  const now = tf > 1.2 ? '<br><b>Busier than usual at this hour</b>' : tf < 0.7 ? '<br>Usually quieter at this hour' : '';
+  return `<b>Cop zone ${esc(z.name)}</b><br>${z.n.toLocaleString()} stops on record · ${z.spd}% speeding${now}`;
+}
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+async function loadData() {
+  try {
+    const r = await fetch('data/hotspots.json', { cache: 'no-cache' });
+    setData(await r.json());
+  } catch (e) { toast('Could not load hotspot data'); console.error(e); }
+}
