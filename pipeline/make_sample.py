@@ -103,6 +103,34 @@ for road, names in CORRIDORS.items():
             if n >= 3:
                 add(lat, lng, n, random.uniform(55, 85), random.random())
 
+
+# --- Side roads: town streets and farm-to-market roads, so heat isn't only on interstates ---
+def line(a, b, base, spike):
+    d = math.dist(a, b); steps = max(2, int(d / 0.008))
+    for i in range(steps + 1):
+        t = i / steps
+        lat = a[0] + (b[0] - a[0]) * t + random.gauss(0, 0.002)
+        lng = a[1] + (b[1] - a[1]) * t + random.gauss(0, 0.002)
+        n = int(random.expovariate(1 / base))
+        if random.random() < spike: n += random.randint(20, 70)
+        if n >= 3: add(lat, lng, n, random.uniform(45, 80), random.random())
+
+for name, (la, ln) in CITY.items():
+    r = 0.05 if name in BIG else 0.025
+    k = 14 if name in BIG else 6
+    for j in range(k):  # streets radiating through the town in a loose grid
+        ang = j * math.pi / k * 2 + random.uniform(-.2, .2)
+        c = random.uniform(-r * .6, r * .6)
+        o = (la + c * math.cos(ang + 1.57), ln + c * math.sin(ang + 1.57))
+        line((o[0] - r * math.cos(ang), o[1] - r * math.sin(ang)),
+             (o[0] + r * math.cos(ang), o[1] + r * math.sin(ang)), 6, 0.15)
+names = list(CITY)
+for i, a in enumerate(names):  # FM/county roads linking nearby towns
+    for b in names[i + 1:]:
+        d = math.dist(CITY[a], CITY[b])
+        if 0.15 < d < 0.55 and random.random() < 0.5:
+            line(CITY[a], CITY[b], 5, 0.12)
+
 out = [[round(y * CELL, 4), round(x * CELL, 4), n, round(100 * s / n), bins]
        for (y, x), (n, s, bins) in cells.items() if n >= 3]
 out.sort(key=lambda r: -r[2])
