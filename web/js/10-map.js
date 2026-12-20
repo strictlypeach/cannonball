@@ -26,7 +26,7 @@ try {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
 const heat = L.heatLayer([], { radius: 22, blur: 18, minOpacity: 0.12, maxZoom: 12,
-  gradient: { 0.1: 'rgba(246,195,67,0.15)', 0.4: '#f6c343', 0.7: '#ff8a3d', 0.9: '#ff4d6a', 1: '#ff2d55' } }); // brighter = more likely
+  gradient: { 0.1: 'rgba(255,240,160,0.2)', 0.3: '#fff0a0', 0.5: '#ffb02e', 0.7: '#e8590c', 0.88: '#e03131', 1: '#8e0a0a' } }); // pale yellow, orange, dark orange, red, dark red = more likely
 const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
 const zoneLayer = L.layerGroup(), routeLayer = L.layerGroup().addTo(map), dropLayer = L.layerGroup(), mineLayer = L.layerGroup();
 let pinA = null, pinB = null, meMarker = null;
@@ -97,13 +97,13 @@ function buildZones() {
   zoneGrid = new Grid(zones);
   zoneLayer.clearLayers();
   for (const z of zones) {
-    L.circle([z.lat, z.lng], { radius: z.r, color: zoneColor(z.level), fillColor: zoneColor(z.level), weight: 3, opacity: 0.95, fillOpacity: 0.3 })
+    L.circle([z.lat, z.lng], { radius: z.r, color: zoneColor(z.level), fillColor: zoneColor(z.level), weight: 2, opacity: 0.9, fillOpacity: 0.22 })
       .bindPopup(zonePopup(z)).addTo(zoneLayer);
   }
   styleZones();
 }
-// zones are drawn on a canvas, so the extra-bold driving look is set here rather than in CSS
-function styleZones() { const d = document.body.classList.contains('driving'); zoneLayer.eachLayer(c => c.setStyle(d ? { weight: 6, fillOpacity: 0.5, opacity: 1 } : { weight: 3, fillOpacity: 0.3, opacity: 0.95 })); }
+// zones are drawn on a canvas, so the slightly stronger driving look is set here rather than in CSS
+function styleZones() { const d = document.body.classList.contains('driving'); zoneLayer.eachLayer(c => c.setStyle(d ? { weight: 2, fillOpacity: 0.3, opacity: 0.9 } : { weight: 2, fillOpacity: 0.22, opacity: 0.9 })); }
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
 const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
@@ -132,8 +132,10 @@ function heatAround(here) {
   }
   heat.setLatLngs(pts);
 }
-const zoneColor = l => l > 0.55 ? '#ff1f44' : l > 0.3 ? '#ff7a00' : l > 0.12 ? '#ffc400' : '#ffe14d'; // red = hottest, then orange, then yellow
-const levelColor = l => l > 0.55 ? COLORS.rose : l > 0.3 ? COLORS.peach : l > 0.12 ? COLORS.butter : COLORS.mint;
+// one five-step ramp for every cop-level color: pale yellow, orange, dark orange, red, dark red
+const COP_RAMP = ['#fff0a0', '#ffb02e', '#e8590c', '#e03131', '#8e0a0a'];
+const levelColor = l => COP_RAMP[l > 0.75 ? 4 : l > 0.5 ? 3 : l > 0.3 ? 2 : l > 0.12 ? 1 : 0];
+const zoneColor = levelColor;
 function zonePopup(z) {
   const tf = timeFactor(z.bins);
   const now = tf > 1.2 ? '<br><b>Busier than usual at this hour</b>' : tf < 0.7 ? '<br>Usually quieter at this hour' : '';
