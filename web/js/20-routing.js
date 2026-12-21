@@ -234,10 +234,10 @@ function renderResult() {
   if (!document.body.classList.contains('driving') && sheetState === 'peek') setSheet('half');
   const pm = route.perMile, n = route.zones.length, hot = route.zones.filter(({ z }) => z.level > HOT).length;
   $('gradePill').innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4Z"/></svg>'; $('gradePill').className = 'pill ' + (pm < 2 ? '' : pm < 6 ? 'g2' : pm < 14 ? 'g3' : 'g4');
-  $('gradeText').textContent = n ? `${n} cop spot${n === 1 ? '' : 's'} on this drive` : 'No cop spots on this drive';
+  $('gradeText').textContent = hot ? `${hot} hot spot${hot === 1 ? '' : 's'} on this drive` : n ? `${n} cop spot${n === 1 ? '' : 's'}, none hot` : 'No cop spots on this drive';
   const mi = route.len / M_PER_MI, mins = route.secs ? Math.round(route.secs / 60) : null;
   const t = mins == null ? '' : mins < 60 ? ` · ${mins} min` : ` · ${Math.floor(mins / 60)} h ${mins % 60} min`;
-  $('routeMeta').textContent = `${hot ? hot + ' hot · ' : ''}${mi.toFixed(0)} mi${t}`;
+  $('routeMeta').textContent = `${n} spot${n === 1 ? '' : 's'} total · ${mi.toFixed(0)} mi${t}`;
   // strip: risk colors + hot-spot pins + mile ticks
   const step = [1, 2, 5, 10, 20, 25, 50].find(x => mi / x <= 12) || 100;
   let ticks = '';
@@ -254,9 +254,9 @@ function renderResult() {
   $('options').innerHTML = (reco ? `<p class="reco">${reco}</p>` : '') + opts.map((o, i) => {
     const m = o.secs ? Math.round(o.secs / 60) : null, tm = m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
     const dm = o !== fastest && o.secs && fastest.secs ? Math.round((o.secs - fastest.secs) / 60) : 0;
-    const chips = [`${o.zones.length} cop spot${o.zones.length === 1 ? '' : 's'}`, `${(o.len / M_PER_MI).toFixed(0)} mi`, o.toll ? `<i class="toll">Toll${o.tollName ? ' ' + esc(o.tollName) : ''}</i>` : o.toll === false ? '<i class="free">No tolls</i>' : ''].filter(Boolean).join(' · ');
+    const hotN = o.zones.filter(({ z }) => z.level > HOT).length, chips = [`${hotN} hot spot${hotN === 1 ? '' : 's'}`, `${(o.len / M_PER_MI).toFixed(0)} mi`, o.toll ? `<i class="toll">Toll${o.tollName ? ' ' + esc(o.tollName) : ''}</i>` : o.toll === false ? '<i class="free">No tolls</i>' : ''].filter(Boolean).join(' · ');
     return `<button class="opt${o === route ? ' on' : ''}" data-i="${i}"><b>${tm}${dm > 0 ? `<small class="dm"> +${dm} min</small>` : ''}</b>
-      <span class="via">${o.via ? 'via ' + esc(o.via) : ''}${o.secs ? ` · arrive ${hhmm(o.secs)}` : ''}</span><span>${chips}</span>${o.tag ? `<em class="${/cops|balance/i.test(o.tag) ? 'calm' : ''}">${o.tag}</em>` : ''}</button>`;
+      <span class="vn">${o.via ? 'via ' + esc(o.via) : ''}${o.secs ? ` · arrive ${hhmm(o.secs)}` : ''}</span><span>${chips}</span>${o.tag ? `<em class="${/cops|balance/i.test(o.tag) ? 'calm' : ''}">${o.tag}</em>` : ''}</button>`;
   }).join('') + `<label class="avoid"><input type="checkbox" id="avoidToll"${opt.avoidToll ? ' checked' : ''}> Avoid tolls</label>`;
   const top = [...route.zones].sort((a, b) => b.z.n * timeFactor(b.z.bins) - a.z.n * timeFactor(a.z.bins)).slice(0, 5);
   $('zoneList').innerHTML = top.length ? top.map((rz, k) => {
