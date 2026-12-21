@@ -29,9 +29,10 @@ try {
   console.warn('vector map unavailable, using raster tiles', e);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
-let heatLive = { r: 20, d0: 2600, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
+const heatFade = z => z <= 12 ? 1 : z <= 14 ? 1 - 0.65 * (z - 12) / 2 : Math.max(0.05, 0.35 - 0.25 * (z - 14) / 2); // one steady glow to zoom 12, then it recedes so the dots/strips lead
+let heatLive = { r: 20, d0: 4000, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
 const heat = L.roadHeat([], {
-  opacity: () => opt.heatOp ?? 1, // the driver's intensity slider (filter menu)
+  opacity: () => (opt.heatOp ?? 1) * heatFade(map.getZoom()), // the driver's intensity slider (filter menu)
   look() { // physical scale: stops per km², so the same crowding gets the same colour at every zoom
     const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), r = heatLive.r, rkm = r * mpp / 1000;
     const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.4); // wide views average over more ground, so lean a little toward visibility
@@ -132,15 +133,15 @@ const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 16));
 // One smooth curve for every setting, so a single zoom step never changes the look much:
 //   radius/blur shrink as data gets more precise; the saturation ceiling falls ~2.5x per zoom step
 //   (a blob covers 4x less ground each step); fine street-level data takes over smoothly at zoom 12.
-const DOT_ZOOM = 16;
+const DOT_ZOOM = 14, HEAT_END = 16; // road dots + strips start faintly at 14; the heat hands over to them by 16
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
   heatLive = { r: Math.min(60, Math.max(lerp(26, 9, (z - 6) / 8), 55 / mpp)) + (d ? 2 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
-    d0: 2600, rho: z <= 12 ? 1 + 2.4 * Math.min(1, Math.max(0, (z - 9) / 3)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
+    d0: 4000, rho: z <= 12 ? 1 + 2.4 * Math.min(1, Math.max(0, (z - 9) / 3)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
     boost: d ? 1.25 : 1 };
-  const showHeat = opt.heat && z < DOT_ZOOM;
+  const showHeat = opt.heat && z < HEAT_END;
   if (showHeat) { if (!map.hasLayer(heat)) heat.addTo(map); else heat.redraw(); } else heat.remove();
   zoneLayer.remove(); // the big 1 km circles were the grid; close in, dots on the road itself take over (below)
   scheduleDots();
