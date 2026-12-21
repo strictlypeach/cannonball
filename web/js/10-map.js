@@ -126,7 +126,41 @@ setTimeout(heatLook, 0);
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
 const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
-function heatAll() { heat.setLatLngs(cells.map(c => [c.lat, c.lng, heatW(c)])); }
+// Close-up detail: 100 m cells in 1-degree tiles, fetched only for what's on screen (data/fine/)
+const FINE_ZOOM = 12;
+const fine = { idx: null, tiles: new Map() }; // tile key -> [[lat, lng, weight]] once loaded
+const tileKey = (lat, lng) => `${Math.floor(Math.round(lat * 1000) / 1000)}_${Math.floor(Math.round(lng * 1000) / 1000)}`;
+let fineShown = false;
+async function loadFine() {
+  if (route || document.body.classList.contains('driving')) return;
+  if (map.getZoom() < FINE_ZOOM) { if (fineShown) { fineShown = false; heatAll(); } return; }
+  try {
+    fine.idx ||= await (await fetch('data/fine/index.json')).json();
+    const b = map.getBounds().pad(0.2), want = [];
+    for (let y = Math.floor(b.getSouth()); y <= Math.floor(b.getNorth()); y++)
+      for (let x = Math.floor(b.getWest()); x <= Math.floor(b.getEast()); x++) {
+        const k = `${y}_${x}`;
+        if (fine.idx.tiles.includes(k) && !fine.tiles.has(k)) want.push([k, y, x]);
+      }
+    if (!want.length) return;
+    await Promise.all(want.map(async ([k, y, x]) => {
+      fine.tiles.set(k, []);
+      try {
+        const rows = await (await fetch(`data/fine/${k}.json`)).json();
+        fine.tiles.set(k, rows.map(r => [y + r[0] / 1000, x + r[1] / 1000, Math.min(1, Math.sqrt(r[2] / fine.idx.max) * 1.15)]));
+      } catch { fine.tiles.delete(k); }
+    }));
+    fineShown = true; heatAll();
+  } catch (e) { console.warn('fine data unavailable', e); }
+}
+map.on('moveend zoomend', loadFine);
+function heatAll() {
+  const near = !route && map.getZoom() >= FINE_ZOOM, loaded = near ? [...fine.tiles].filter(([, v]) => v.length) : [];
+  const have = new Set(loaded.map(([k]) => k));
+  const pts = cells.filter(c => !have.has(tileKey(c.lat, c.lng))).map(c => [c.lat, c.lng, heatW(c)]);
+  for (const [, v] of loaded) for (const p of v) pts.push(p);
+  heat.setLatLngs(pts);
+}
 function corridor(r) { // cell -> distance to route (only cells within 6 km)
   const best = new Map();
   for (const s of resample(r.coords, 1000)) for (const c of cellGrid.near(s.p[0], s.p[1], 6000)) {
