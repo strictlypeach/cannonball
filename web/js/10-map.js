@@ -58,7 +58,8 @@ function nearestPlace(lat, lng) {
 function setData(json, label) {
   meta = json.meta || {};
   cells = json.cells.map(c => ({ lat: c[0], lng: c[1], n: c[2], spd: c[3], bins: c[4] }));
-  maxStops = Math.max(1, ...cells.map(c => c.n));
+  const ns = cells.map(c => c.n).sort((a, b) => a - b);
+  maxStops = Math.max(1, ns[Math.floor(ns.length * 0.99)] || 1); // 99th percentile, so a few huge city cells don't wash out every other road
   cellGrid = new Grid(cells);
   buildZones();
   route ? heatCorridor() : heatAll();
@@ -89,9 +90,9 @@ function buildZones() {
       zones.push(z); zg.add(z);
     }
   }
-  const zmax = Math.max(1, ...zones.map(z => z.n));
+  const zn = zones.map(z => z.n).sort((a, b) => a - b), zmax = Math.max(1, zn[Math.floor(zn.length * 0.9)] || 1);
   for (const z of zones) {
-    z.level = z.n / zmax; // 0..1
+    z.level = Math.min(1, z.n / zmax); // 0..1
     z.r = Math.round(450 + 450 * Math.sqrt(z.level)); // 450..900 m
     z.name = nearestPlace(z.lat, z.lng);
   }
@@ -112,7 +113,7 @@ function heatLook() {
   const d = document.body.classList.contains('driving'), t = zoomPct();
   const wide = Math.min(46, Math.max(16, 52 - (map.getZoom() - 5) * 4)) + (d ? 6 : 0);
   const [r, b] = t < 0.25 ? [wide, wide * 0.95] : t < 0.5 ? [22, 18] : [(22 + wide) / 2, (18 + wide * 0.95) / 2];
-  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: b, minOpacity: d ? 0.3 : 0.12 };
+  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: b, minOpacity: d ? 0.3 : 0.12, max: Math.max(1, Math.pow(2, (13 - map.getZoom()) / 1.2)) }; // far out, thousands of cells overlap: raise the ceiling so only the truly busy places turn red
   if (showHeat) { if (!map.hasLayer(heat)) { L.setOptions(heat, opts); heat.addTo(map); } else heat.setOptions(opts); } else heat.remove();
   if (opt.zones && t >= 0.75) zoneLayer.addTo(map); else zoneLayer.remove();
 }
