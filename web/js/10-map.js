@@ -131,7 +131,7 @@ function roadIndex() { // the road lines the base map is drawing right now, cut 
   if (!gl || !gl.isStyleLoaded()) return null;
   const ids = gl.getStyle().layers.filter(l => l['source-layer'] === 'transportation' && l.type === 'line').map(l => l.id);
   if (!ids.length) return null;
-  const B = 0.001, idx = new Map(), skip = /^(path|track|rail|transit|ferry|pier)$/;
+  const B = 0.001, idx = new Map(), skip = /^(path|track|rail|transit|ferry|pier|service)$/;
   const add = (a, b) => { const n = Math.max(1, Math.ceil(Math.max(Math.abs(a[1] - b[1]), Math.abs(a[0] - b[0])) / B));
     for (let i = 0; i < n; i++) { const p = [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n], q = [a[0] + (b[0] - a[0]) * (i + 1) / n, a[1] + (b[1] - a[1]) * (i + 1) / n];
       const k = Math.floor(p[0] / B) + ':' + Math.floor(p[1] / B); (idx.get(k) || idx.set(k, []).get(k)).push([p, q]); } };
@@ -270,3 +270,7 @@ async function loadData() {
     setData(await r.json());
   } catch (e) { toast('Could not load hotspot data'); console.error(e); }
 }
+
+// zoom readout (right edge): exact level + where it sits on our 0-100% scale (zoom 5 = 0%, zoom 21 = 100%), for tuning each level
+function showZoom() { const el = document.getElementById('zoomRead'); if (el) el.textContent = `z${map.getZoom().toFixed(1)}\n${Math.round(zoomPct() * 100)}%`; }
+map.on('zoom zoomend', showZoom); setTimeout(showZoom, 0);
