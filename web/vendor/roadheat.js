@@ -50,7 +50,7 @@
     _wantSnap() { // after the map settles, pull points on screen onto the roads it is drawing
       clearTimeout(this._st); const m = this._map; if (!m || !this.options.roads) return;
       this._st = setTimeout(() => {
-        if (!this._map || !this.options.look().rho || this.options.look().rho < 1.05) return;
+        if (!this._map || !this.options.look().snap) return;
         const roads = this.options.roads(); if (!roads) { if (this._retry = (this._retry || 0) + 1, this._retry < 6) this._wantSnap(); return; }
         this._retry = 0; const b = m.getBounds().pad(0.15);
         if (this._snaps.size > 250000) this._snaps.clear();
@@ -67,7 +67,7 @@
       const SC = this._sc, W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
-      const lk = o.look(), r = lk.r * SC, k = lk.k, rho = lk.rho || 1, bs = Math.max(3, r / 3), pad = r * 1.5, snapOn = rho > 1.05;
+      const lk = o.look(), r = lk.l * SC, wd = lk.w * SC, k = lk.k, bs = Math.max(2.5, wd * 1.1), pad = r * 1.5, snapOn = !!lk.snap;
       const bins = new Map(), bb = m.getBounds().pad(0.25), s0 = bb.getSouth(), n0 = bb.getNorth(), w0 = bb.getWest(), e0 = bb.getEast();
       for (const p of this._points()) {
         if (p[0] < s0 || p[0] > n0 || p[1] < w0 || p[1] > e0) continue; // off screen: skip before the costly projection
@@ -79,17 +79,16 @@
       }
       const sp = this._sprite(r, lk.soft), S = sp.width, ang = [], cen = m.getCenter();
       for (let i = 0; i < NB; i++) { // screen angle of each road direction (follows map rotation)
-        const f = (i + .5) * Math.PI / NB, d = 0.001, p0 = m.latLngToContainerPoint(cen), p1 = m.latLngToContainerPoint([cen.lat + Math.sin(f) * d, cen.lng + Math.cos(f) * d / Math.cos(cen.lat * Math.PI / 180)]);
+        const f = (i + .5) * Math.PI / NB, d = 60 * 360 / (256 * Math.pow(2, m.getZoom())), p0 = m.latLngToContainerPoint(cen), p1 = m.latLngToContainerPoint([cen.lat + Math.sin(f) * d, cen.lng + Math.cos(f) * d / Math.cos(cen.lat * Math.PI / 180)]);
         ang.push(Math.atan2(p1.y - p0.y, p1.x - p0.x));
       }
-      const zz = m.getZoom(); c.style.filter = 'blur(' + (zz > 13 ? 2.2 : 1.2) + 'px)';
-      const cellPx = SC * 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = Math.max(1 / Math.sqrt(rho), 1.5 / r); // along-road reach at least ~2.6 cells, so strips run unbroken
+      const sx = 1, sy = wd / r, iso = 1.6 * sy; // sprite is as long as the strip; its width is the thin cross-section
       for (const e of bins.values()) {
         const px = e.x / e.w, py = e.y / e.w, a = Math.pow(1 - Math.exp(-e.w), lk.gamma || 1); if (a < 0.008) continue; // too faint to see: don't pay to draw it
-        if (e.b === NB) { x.setTransform(1, 0, 0, 1, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
+        if (e.b === NB) { x.setTransform(iso, 0, 0, iso, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
          // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
-        x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .85 / Math.max(1, sx / Math.sqrt(rho)); x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
+        x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .9; x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
       }
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1;
       const PAL = o.light && o.light() ? PAL_L : PAL_D, im = x.getImageData(0, 0, W, H), d = im.data;

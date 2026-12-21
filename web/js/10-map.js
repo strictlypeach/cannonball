@@ -30,15 +30,15 @@ try {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
 const heatFade = z => z <= 12 ? 1 : z <= 14 ? 1 - 0.65 * (z - 12) / 2 : Math.max(0.05, 0.35 - 0.25 * (z - 14) / 2); // one steady glow to zoom 12, then it recedes so the dots/strips lead
-const SOFT = [.35, .35, .35, .35, .35, .35, .35, .35, .35, .35]; // edge softness per zoom (5..14): crispest zoomed out, blurriest at 8, then tightening as you zoom in
-let heatLive = { r: 20, d0: 6500, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
+ // edge softness per zoom (5..14): crispest zoomed out, blurriest at 8, then tightening as you zoom in
+let heatLive = { w: 3, l: 20, d0: 6500, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
 const heat = L.roadHeat([], {
   light: () => !dark,
   opacity: () => (opt.heatOp ?? 1) * heatFade(map.getZoom()), // the driver's intensity slider (filter menu)
   look() { // physical scale: stops per km², so the same crowding gets the same colour at every zoom
-    const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), r = heatLive.r, rkm = r * mpp / 1000;
+    const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), w = heatLive.w, l = heatLive.l, rkm = Math.sqrt(w * l) * mpp / 1000;
     const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.7); // wide views average over more ground, so lean a little toward visibility
-    return { r, k: heatLive.boost * 0.9 / (d0 * rkm * rkm), rho: heatLive.rho, soft: SOFT[Math.min(14, Math.max(5, Math.round(z))) - 5], gamma: z >= 11 ? 1 : z <= 8 ? 0.8 : 0.8 + 0.2 * (z - 8) / 3 }; // wide views lift quiet roads so every road reads as one unbroken line
+    return { w, l, k: heatLive.boost * 0.9 / (d0 * rkm * rkm), snap: z >= 5, soft: z <= 8 ? .2 : .35, gamma: z >= 11 ? 1 : z <= 8 ? 0.72 : 0.72 + 0.28 * (z - 8) / 3 }; // wide views lift quiet roads so every road reads as one unbroken line
   },
   roads: () => roadIndex(), snap: (roads, la, ln) => { const s = snapToRoad(roads, la, ln, Math.min(700, Math.max(260, 3 * 156543 * Math.cos(la * Math.PI / 180) / Math.pow(2, map.getZoom())))); if (!s) return null; const l = roads.lines[s.id], a = l.pts[s.seg], b = l.pts[s.seg + 1]; return { ll: s.ll, de: (b[1] - a[1]) * Math.cos(la * Math.PI / 180), dn: b[0] - a[0] }; } });
 const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
@@ -156,9 +156,11 @@ const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
-  heatLive = { /* lines get a little thinner the closer you look */ r: Math.min(60, Math.max(z <= 13 ? 3.67 : 4 - (z - 12) / 3 /* zoom 7-13 all share zoom 13's line width */, 14 / mpp)) + (d ? 1 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
-    d0: 6500, rho: z <= 12 ? 1 + 2.6 * Math.min(1, Math.max(0, z - 6)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
-    boost: d ? 1.25 : 1 };
+  // Zoom 13 is the reference. Going out, lines get progressively thinner (w) and longer along the road (l), so they join up like capillaries.
+  const ZS = [5, 6, 7, 8, 9, 10, 11, 12, 13], W = [1.0, 1.2, 1.5, 1.9, 2.3, 2.7, 3.0, 3.3, 3.67], Ln = [12, 12, 14, 16, 18, 20, 22, 24, 27];
+  const at = (arr) => { if (z <= ZS[0]) return arr[0]; for (let i = 1; i < ZS.length; i++) if (z <= ZS[i]) return arr[i - 1] + (arr[i] - arr[i - 1]) * (z - ZS[i - 1]) / (ZS[i] - ZS[i - 1]); return null; };
+  const w = at(W) ?? Math.max(2.2, 3.67 - 0.55 * (z - 13)), l = at(Ln) ?? Math.max(27, 5 * 100 / mpp);
+  heatLive = { w: w + (d ? 0.8 : 0), l, d0: 6500, boost: d ? 1.25 : 1 };
   const showHeat = opt.heat && z < HEAT_END;
   if (showHeat) { if (!map.hasLayer(heat)) heat.addTo(map); else heat.redraw(); } else heat.remove();
   zoneLayer.remove(); // the big 1 km circles were the grid; close in, dots on the road itself take over (below)
