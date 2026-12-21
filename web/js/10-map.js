@@ -156,7 +156,7 @@ const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
-  heatLive = { /* lines get a little thinner the closer you look */ r: Math.min(60, Math.max(z <= 12 ? 5.2 - 1.2 * Math.min(1, Math.max(0, (z - 6) / 6)) : 4 - 1 * (z - 12) / 3, 14 / mpp)) + (d ? 1 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
+  heatLive = { /* lines get a little thinner the closer you look */ r: Math.min(60, Math.max(z <= 8 ? 4.8 - 0.4 * (8 - z) : z <= 12 ? 4.8 - 0.8 * (z - 8) / 4 : 4 - 1 * (z - 12) / 3, 14 / mpp)) + (d ? 1 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
     d0: 6500, rho: z <= 12 ? 1 + 2.6 * Math.min(1, Math.max(0, (z - 6) / 6)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
     boost: d ? 1.25 : 1 };
   const showHeat = opt.heat && z < HEAT_END;
