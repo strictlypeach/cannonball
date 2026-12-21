@@ -95,8 +95,8 @@
         if (!this._map || !this.options.look().snap) return;
         const roads = this.options.roads(); if (!roads) { if (this._retry = (this._retry || 0) + 1, this._retry < 6) this._wantSnap(); return; }
         this._retry = 0; const b = m.getBounds().pad(0.2), list = this._points(), job = this._job = {}; // snapping runs in short slices so the map never freezes
-        const fresh = roads !== this._roads, out = fresh ? new Map() : this._snaps; // new road set: snap into a new table and swap at the end, so the old picture stays until then
-        if (out.size > 250000) out.clear();
+        const zb = Math.floor(m.getZoom()); if (zb !== this._snapZ) { this._snaps.clear(); this._snapZ = zb; } // each zoom level draws different roads: snap again
+        const out = this._snaps; if (out.size > 250000) out.clear(); let lastQ = performance.now();
         let i = 0;
         const step = () => {
           if (this._job !== job || !this._map) return;
@@ -104,22 +104,26 @@
           while (i < list.length && performance.now() - t0 < 6) {
             const p = list[i++]; if (!b.contains([p[0], p[1]])) continue; const k = keyOf(p[0], p[1]); if (out.has(k)) continue;
             const s = this.options.snap(roads, p[0], p[1]);
-            out.set(k, s ? { la: s.ll[0], ln: s.ll[1], id: s.id, s: s.s, b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
+            out.set(k, s ? { la: s.ll[0], ln: s.ll[1], b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
           }
-          if (i < list.length) setTimeout(step, 0); else { this._snaps = out; this._roads = roads; this._queue(); }
+          if (performance.now() - lastQ > 150) { lastQ = performance.now(); this._queue(); } // show progress as it goes, never a stale picture
+          if (i < list.length) setTimeout(step, 0); else this._queue();
         };
         step();
       }, 250);
     },
     // On-road mode: every point is tied to a road line and a distance along it. The heat is drawn as that road's own
     // centre line, its strength smoothed along the road only, so it follows every curve and never spills sideways. Points with no road nearby are not drawn.
-    _drawRoads(x, lk, SC, k) {
-      const m = this._map, roads = this._roads, z = m.getZoom(), cen = m.getCenter(), bb = m.getBounds().pad(0.15);
+    _drawRoads(x, lk, SC, k, roads) {
+      if (this._resFor !== roads) { this._resFor = roads; this._res = new Map(); } // where each snapped point sits on the road lines drawn right now
+      const m = this._map, z = m.getZoom(), cen = m.getCenter(), bb = m.getBounds().pad(0.15);
       const mpp = 156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, z), H = Math.max(30, lk.l * mpp), step = Math.max(8, 3 * mpp); // smoothing reach along the road (metres), sample spacing
       const per = new Map();
       for (const p of this._points()) {
         if (!bb.contains([p[0], p[1]])) continue;
-        const sn = this._snaps.get(keyOf(p[0], p[1])); if (!sn || sn.id == null) continue;
+        const key = keyOf(p[0], p[1]), sp = this._snaps.get(key); if (!sp) continue;
+        let sn = this._res.get(key); if (sn === undefined) { const r = this.options.snap(roads, sp.la, sp.ln, 40); sn = r && r.id != null ? { id: r.id, s: r.s } : null; this._res.set(key, sn); }
+        if (!sn) continue;
         (per.get(sn.id) || per.set(sn.id, []).get(sn.id)).push([sn.s, p[2] * k]);
       }
       const LV = 48, paths = Array.from({ length: LV }, () => new Path2D()), pw = this._pw, ph = this._ph, g = lk.gamma || 1;
@@ -150,7 +154,8 @@
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
       const lk = o.look(), r = lk.l * SC, wd = lk.w * SC, k = lk.k, bs = Math.max(1.2, wd * 1.1), pad = r * 1.5, snapOn = !!lk.snap;
-      if (snapOn && this._roads) this._drawRoads(x, lk, SC, k); else {
+      const roadsNow = snapOn && o.roads && o.roads();
+      if (roadsNow) this._drawRoads(x, lk, SC, k, roadsNow); else {
       const bins = new Map(), bb = m.getBounds().pad(0.25), s0 = bb.getSouth(), n0 = bb.getNorth(), w0 = bb.getWest(), e0 = bb.getEast();
       for (const p of this._points()) {
         if (p[0] < s0 || p[0] > n0 || p[1] < w0 || p[1] > e0) continue; // off screen: skip before the costly projection
