@@ -111,9 +111,9 @@ function buildZones() {
 const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 16));
 function heatLook() {
   const d = document.body.classList.contains('driving'), t = zoomPct();
-  const wide = Math.min(46, Math.max(16, 52 - (map.getZoom() - 5) * 4)) + (d ? 6 : 0);
+  const wide = Math.min(26, Math.max(14, 30 - (map.getZoom() - 5) * 3)) + (d ? 4 : 0);
   const [r, b] = t < 0.25 ? [wide, wide * 0.95] : t < 0.5 ? [22, 18] : [(22 + wide) / 2, (18 + wide * 0.95) / 2];
-  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: b, minOpacity: d ? 0.3 : 0.12, max: Math.max(1, Math.pow(2, (13 - map.getZoom()) / 1.2)) }; // far out, thousands of cells overlap: raise the ceiling so only the truly busy places turn red
+  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: b, minOpacity: d ? 0.3 : map.getZoom() < 10 ? 0.02 : 0.12, max: Math.max(1, Math.pow(2, (13 - map.getZoom()) / 2.6)) }; // far out, thousands of cells overlap: raise the ceiling so only the truly busy places turn red
   if (showHeat) { if (!map.hasLayer(heat)) { L.setOptions(heat, opts); heat.addTo(map); } else heat.setOptions(opts); } else heat.remove();
   if (opt.zones && t >= 0.75) zoneLayer.addTo(map); else zoneLayer.remove();
 }
@@ -164,7 +164,7 @@ map.on('moveend zoomend', loadFine);
 map.on('zoomend', () => { if (cells.length) { heatAt = null; refreshHeat(); } }); // swap coarse <-> fine as you cross the line
 function refreshHeat() { route ? heatCorridor() : document.body.classList.contains('driving') && lastHere ? heatAround(lastHere) : heatAll(); }
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
-const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
+const heatW = c => Math.min(1, Math.pow(c.n / maxStops, map.getZoom() < 10 ? 0.7 : 0.5) * 1.15); // far out, a steeper curve so quiet roads stay quiet and busy ones stand out
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
 function heatAll() {
   const z = map.getZoom() >= FINE_ZOOM, k = fineK(), b = map.getBounds().pad(0.3);
