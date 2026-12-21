@@ -169,7 +169,13 @@ function drawRoute() {
   // road-style line: dark casing, white edge, then risk-colored segments (like traffic colors)
   L.polyline(route.coords, { color: '#1b3d7a', weight: 13, opacity: 0.25, lineJoin: 'round' }).addTo(routeLayer);
   L.polyline(route.coords, { color: '#ffffff', weight: 10, opacity: 1, lineJoin: 'round' }).addTo(routeLayer);
-  for (let i = 0; i < N; i++) {
+  if (document.body.classList.contains('driving')) { // driving: the road stays blue, only the cop zones on it are coloured
+    L.polyline(route.coords, { color: COLORS.lav, weight: 6.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+    for (const { z } of route.zones) {
+      const seg = s.filter(x => dist(x.p, [z.lat, z.lng]) <= z.r).map(x => x.p);
+      if (seg.length > 1) L.polyline(seg, { color: levelColor(Math.max(0.35, z.level)), weight: 7.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);
+    }
+  } else for (let i = 0; i < N; i++) {
     const seg = s.filter(x => x.d >= route.len * i / N && x.d <= route.len * (i + 1) / N + 250).map(x => x.p);
     const c = route.chunks[i] / maxStops > 0.04 ? chunkColor(route.chunks[i]) : COLORS.lav; // quiet stretches stay blue
     if (seg.length > 1) L.polyline(seg, { color: c, weight: 6.5, opacity: 1, lineCap: 'round', lineJoin: 'round' }).addTo(routeLayer);

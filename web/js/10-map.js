@@ -382,7 +382,7 @@ function showNow() {
   const d = new Date().getDay(), h = new Date().getHours(), wk = d >= 1 && d <= 5;
   const t = !opt.time ? '' : (d === 5 || d === 6) && h >= 17 ? `Peak window: ${DAYS[d]} night` : wk && (h >= 7 && h < 9 || h >= 16 && h < 18) ? 'Commute window' : wk && h >= 9 && h < 16 ? 'Weekday daytime' : '';
   const intro = $('intro'), introUp = intro && !intro.hidden; // never on top of the first-launch cards
-  nowPill.hidden = !t || t === store.get('pillGone', '') || introUp || !document.body.classList.contains('browse') && !document.body.classList.contains('driving'); nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
+  nowPill.hidden = !t || t === store.get('pillGone', '') || introUp || !document.body.classList.contains('browse'); // not while driving: it would sit on the speed readout nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
 }
 setInterval(() => { const sl = nowSlot(); if (sl !== lastSlot) { lastSlot = sl; heatAt = null; refreshHeat(); scheduleDots(); } showNow(); }, 60000);
 setTimeout(showNow, 1500);

@@ -101,10 +101,11 @@ let watchId = null, simTimer = null, wakeLock = null, muted = false, last = null
 const alerted = new Map(); // key -> time of last alert
 const inside = new Set();
 
+const VOICE_PAUSED = true; // spoken alerts are paused for now (too chatty); banner, vibration and notifications still work. Set false to bring them back.
 function speak(text, urgent) {
   if (navigator.vibrate) navigator.vibrate(urgent ? [300, 120, 300] : 200);
   notify(text);
-  if (!opt.voice || muted || !('speechSynthesis' in window)) return;
+  if (VOICE_PAUSED || !opt.voice || muted || !('speechSynthesis' in window)) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text.replace(/ · /g, ', ').replace(/\bmi\b/g, 'miles').replace(/\bft\b/g, 'feet'));
   u.rate = 1.02; u.lang = 'en-US';
@@ -212,13 +213,13 @@ function onPosition(lat, lng, mps, src, gpsHeading) {
 
 async function startDrive(sim) {
   if (!opt.gps && !sim) return toast('Location is off. Turn it on in Settings.');
-  document.body.classList.add('driving'); $('hud').hidden = false; mileZoom(); heatLook(); styleZones(); // cop areas stand out while driving
+  document.body.classList.add('driving'); $('hud').hidden = false; if (route) drawRoute(); mileZoom(); heatLook(); styleZones(); // cop areas stand out while driving
   document.documentElement.style.setProperty('--attrY', '0px'); document.documentElement.style.setProperty('--toastY', '200px');
   alerted.clear(); inside.clear(); last = null; trip = { t0: Date.now(), segs: [], cur: null, prev: null, fire: false, fireOffAt: 0, reports: [], speedingAt: 0, stopAt: null, stopFromSpeeding: false, stopDropped: false }; logTrip();
   try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
   if (opt.notify && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
   // unlock speech on iOS: must start from a tap
-  if (opt.voice && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(sim ? 'Simulation started' : 'Trap radar on'));
+  if (!VOICE_PAUSED && opt.voice && 'speechSynthesis' in window) speechSynthesis.speak(new SpeechSynthesisUtterance(sim ? 'Simulation started' : 'Trap radar on'));
   if (opt.mic) startListening(true);
   map.setZoom(14);
   if (sim) {
@@ -238,7 +239,7 @@ async function startDrive(sim) {
 }
 function endDrive() {
   window.dispatchEvent(new Event('trtx-drive-ended'));
-  document.body.classList.remove('driving'); $('hud').hidden = true; heatLook(); styleZones();
+  document.body.classList.remove('driving'); $('hud').hidden = true; if (route) drawRoute(); heatLook(); styleZones();
   if (watchId != null) navigator.geolocation.clearWatch(watchId);
   clearInterval(simTimer); watchId = simTimer = null;
   wakeLock?.release().catch(() => {}); wakeLock = null;
