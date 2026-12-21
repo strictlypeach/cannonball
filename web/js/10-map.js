@@ -382,8 +382,16 @@ function showNow() {
   const d = new Date().getDay(), h = new Date().getHours(), wk = d >= 1 && d <= 5;
   const t = !opt.time ? '' : (d === 5 || d === 6) && h >= 17 ? `Peak window: ${DAYS[d]} night` : wk && (h >= 7 && h < 9 || h >= 16 && h < 18) ? 'Commute window' : wk && h >= 9 && h < 16 ? 'Weekday daytime' : '';
   const intro = $('intro'), introUp = intro && !intro.hidden; // never on top of the first-launch cards
-  nowPill.hidden = !t || introUp || !document.body.classList.contains('browse') && !document.body.classList.contains('driving'); nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
+  nowPill.hidden = !t || t === store.get('pillGone', '') || introUp || !document.body.classList.contains('browse') && !document.body.classList.contains('driving'); nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
 }
 setInterval(() => { const sl = nowSlot(); if (sl !== lastSlot) { lastSlot = sl; heatAt = null; refreshHeat(); scheduleDots(); } showNow(); }, 60000);
 setTimeout(showNow, 1500);
+// tap it, or swipe it sideways, to dismiss; it stays gone until the next time window (e.g. weekday daytime -> commute)
+{ let x0 = null;
+  const gone = dir => { store.set('pillGone', nowPill.textContent.split(' · ')[0]); nowPill.style.transition = 'transform .2s, opacity .2s'; nowPill.style.transform = `translateX(${dir * 120}%)`; nowPill.style.opacity = 0;
+    setTimeout(() => { nowPill.hidden = true; nowPill.style.cssText = ''; }, 200); };
+  nowPill.addEventListener('pointerdown', e => { x0 = e.clientX; nowPill.setPointerCapture(e.pointerId); });
+  nowPill.addEventListener('pointermove', e => { if (x0 != null) nowPill.style.transform = `translateX(${e.clientX - x0}px)`; });
+  nowPill.addEventListener('pointerup', e => { if (x0 == null) return; const dx = e.clientX - x0; x0 = null; Math.abs(dx) > 60 || Math.abs(dx) < 8 ? gone(Math.sign(dx) || -1) : nowPill.style.transform = ''; });
+  nowPill.addEventListener('pointercancel', () => { x0 = null; nowPill.style.transform = ''; }); }
 window.addEventListener('trtx-onboarded', () => setTimeout(showNow, 0));
