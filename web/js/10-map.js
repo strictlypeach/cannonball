@@ -123,47 +123,57 @@ function styleZones() { // circles only show in the last quarter of zoom, so the
 }
 map.on('zoomend', () => { styleZones(); heatLook(); });
 setTimeout(heatLook, 0);
+// Close-up detail: 100 m cells in 1-degree tiles (data/fine/), fetched only where you're looking or driving.
+// Wherever a tile is loaded it replaces the coarse 1 km cells, in browse, route and drive views alike.
+const FINE_ZOOM = 12;
+const fine = { idx: null, tiles: new Map(), grid: new Grid([]) }; // tile key -> loaded flag; grid holds the fine cells
+const tileKey = (lat, lng) => `${Math.floor(Math.round(lat * 1000) / 1000)}_${Math.floor(Math.round(lng * 1000) / 1000)}`;
+const fineHas = c => fine.tiles.get(tileKey(c.lat, c.lng)) === true;
+const coarseLeft = cs => cs.filter(c => !fineHas(c));
+async function needTiles(keys) { // resolves true if anything new arrived
+  fine.idx ||= await (await fetch('data/fine/index.json')).json();
+  const want = [...new Set(keys)].filter(k => fine.idx.tiles.includes(k) && !fine.tiles.has(k));
+  await Promise.all(want.map(async k => {
+    fine.tiles.set(k, false);
+    try {
+      const [y, x] = k.split('_').map(Number), rows = await (await fetch(`data/fine/${k}.json`)).json();
+      for (const r of rows) fine.grid.add({ lat: y + r[0] / 1000, lng: x + r[1] / 1000, n: r[2], w: Math.min(1, Math.sqrt(r[2] / fine.idx.max) * 1.15), fine: 1 });
+      fine.tiles.set(k, true);
+    } catch { fine.tiles.delete(k); }
+  }));
+  return want.length > 0;
+}
+const tilesBox = (s, w, n, e) => { const k = []; for (let y = Math.floor(s); y <= Math.floor(n); y++) for (let x = Math.floor(w); x <= Math.floor(e); x++) k.push(`${y}_${x}`); return k; };
+const cw = c => c.fine ? c.w : heatW(c);
+let fineBusy = false, lastHere = null, finePainted = false;
+async function loadFine() { // what's on screen (browse), or the corridor / circle around you
+  if (fineBusy || map.getZoom() < FINE_ZOOM && !route && !document.body.classList.contains('driving')) return;
+  fineBusy = true;
+  try {
+    let keys;
+    if (route) keys = resample(route.coords, 8000).flatMap(s => tilesBox(s.p[0] - .08, s.p[1] - .08, s.p[0] + .08, s.p[1] + .08));
+    else if (document.body.classList.contains('driving') && lastHere) keys = tilesBox(lastHere[0] - .2, lastHere[1] - .2, lastHere[0] + .2, lastHere[1] + .2);
+    else { const b = map.getBounds().pad(0.2); keys = tilesBox(b.getSouth(), b.getWest(), b.getNorth(), b.getEast()); }
+    if (await needTiles(keys)) { if (route) { route.corr = null; heatCorridor(); } heatAt = null; refreshHeat(); }
+  } catch (e) { console.warn('fine data unavailable', e); }
+  fineBusy = false;
+}
+map.on('moveend zoomend', loadFine);
+map.on('zoomend', () => { const z = map.getZoom() >= FINE_ZOOM; if (z !== finePainted) { finePainted = z; if (cells.length) refreshHeat(); } }); // swap coarse <-> fine as you cross the line
+function refreshHeat() { route ? heatCorridor() : document.body.classList.contains('driving') && lastHere ? heatAround(lastHere) : heatAll(); }
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
 const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
-// Close-up detail: 100 m cells in 1-degree tiles, fetched only for what's on screen (data/fine/)
-const FINE_ZOOM = 12;
-const fine = { idx: null, tiles: new Map() }; // tile key -> [[lat, lng, weight]] once loaded
-const tileKey = (lat, lng) => `${Math.floor(Math.round(lat * 1000) / 1000)}_${Math.floor(Math.round(lng * 1000) / 1000)}`;
-let fineShown = false;
-async function loadFine() {
-  if (route || document.body.classList.contains('driving')) return;
-  if (map.getZoom() < FINE_ZOOM) { if (fineShown) { fineShown = false; heatAll(); } return; }
-  try {
-    fine.idx ||= await (await fetch('data/fine/index.json')).json();
-    const b = map.getBounds().pad(0.2), want = [];
-    for (let y = Math.floor(b.getSouth()); y <= Math.floor(b.getNorth()); y++)
-      for (let x = Math.floor(b.getWest()); x <= Math.floor(b.getEast()); x++) {
-        const k = `${y}_${x}`;
-        if (fine.idx.tiles.includes(k) && !fine.tiles.has(k)) want.push([k, y, x]);
-      }
-    if (!want.length) return;
-    await Promise.all(want.map(async ([k, y, x]) => {
-      fine.tiles.set(k, []);
-      try {
-        const rows = await (await fetch(`data/fine/${k}.json`)).json();
-        fine.tiles.set(k, rows.map(r => [y + r[0] / 1000, x + r[1] / 1000, Math.min(1, Math.sqrt(r[2] / fine.idx.max) * 1.15)]));
-      } catch { fine.tiles.delete(k); }
-    }));
-    fineShown = true; heatAll();
-  } catch (e) { console.warn('fine data unavailable', e); }
-}
-map.on('moveend zoomend', loadFine);
 function heatAll() {
-  const near = !route && map.getZoom() >= FINE_ZOOM, loaded = near ? [...fine.tiles].filter(([, v]) => v.length) : [];
-  const have = new Set(loaded.map(([k]) => k));
-  const pts = cells.filter(c => !have.has(tileKey(c.lat, c.lng))).map(c => [c.lat, c.lng, heatW(c)]);
-  for (const [, v] of loaded) for (const p of v) pts.push(p);
+  const z = map.getZoom() >= FINE_ZOOM, b = map.getBounds().pad(0.3);
+  const pts = (z ? coarseLeft(cells) : cells).map(c => [c.lat, c.lng, heatW(c)]);
+  if (z && fine.grid.m.size) for (const c of fine.grid.near(map.getCenter().lat, map.getCenter().lng, map.getCenter().distanceTo(b.getNorthEast()))) pts.push([c.lat, c.lng, c.w]);
   heat.setLatLngs(pts);
 }
+const allNear = (lat, lng, r) => [...coarseLeft(cellGrid.near(lat, lng, r)), ...fine.grid.near(lat, lng, r)];
 function corridor(r) { // cell -> distance to route (only cells within 6 km)
   const best = new Map();
-  for (const s of resample(r.coords, 1000)) for (const c of cellGrid.near(s.p[0], s.p[1], 6000)) {
+  for (const s of resample(r.coords, 1000)) for (const c of allNear(s.p[0], s.p[1], 6000)) {
     const d = dist(s.p, [c.lat, c.lng]), b = best.get(c);
     if (b === undefined || d < b) best.set(c, d);
   }
@@ -171,19 +181,22 @@ function corridor(r) { // cell -> distance to route (only cells within 6 km)
 }
 function heatCorridor() {
   route.corr ||= corridor(route);
-  heat.setLatLngs([...route.corr].map(([c, d]) => [c.lat, c.lng, heatW(c) * fade(d, 700, 6000)]).filter(x => x[2] > 0.01));
+  heat.setLatLngs([...route.corr].map(([c, d]) => [c.lat, c.lng, cw(c) * fade(d, 700, 6000)]).filter(x => x[2] > 0.01));
+  loadFine();
 }
 let heatAt = null;
 function heatAround(here) {
+  lastHere = here;
   if (heatAt && dist(heatAt, here) < 400) return;
   heatAt = here;
   const pts = [];
-  for (const c of cellGrid.near(here[0], here[1], 15000)) {
-    let w = heatW(c) * fade(dist(here, [c.lat, c.lng]), 2500, 15000);
+  for (const c of allNear(here[0], here[1], 15000)) {
+    let w = cw(c) * fade(dist(here, [c.lat, c.lng]), 2500, 15000);
     if (route?.corr) w *= 0.35 + 0.65 * fade(route.corr.get(c) ?? 9e9, 700, 6000); // keep side roads visible but softer
     if (w > 0.01) pts.push([c.lat, c.lng, w]);
   }
   heat.setLatLngs(pts);
+  loadFine();
 }
 // one five-step ramp for every cop-level color: pale yellow, orange, dark orange, red, dark red
 const COP_RAMP = ['#fff0a0', '#ffb02e', '#e8590c', '#e03131', '#8e0a0a'];
