@@ -57,7 +57,7 @@ function nearestPlace(lat, lng) {
 
 function setData(json, label) {
   meta = json.meta || {};
-  cells = json.cells.map(c => ({ lat: c[0], lng: c[1], n: c[2], spd: c[3], bins: c[4] }));
+  cells = json.cells.map(c => ({ lat: c[0], lng: c[1], n: c[2], spd: c[3], bins: c[4], dow: c[5], cit: c[6] }));
   const ns = cells.map(c => c.n).sort((a, b) => a - b);
   maxStops = Math.max(1, ns[Math.floor(ns.length * 0.99)] || 1); // 99th percentile, so a few huge city cells don't wash out every other road
   cellGrid = new Grid(cells);
@@ -84,9 +84,11 @@ function buildZones() {
       hit.lat = (hit.lat * hit.n + c.lat * c.n) / w; hit.lng = (hit.lng * hit.n + c.lng * c.n) / w;
       hit.spd = Math.round((hit.spd * hit.n + c.spd * c.n) / w);
       if (c.bins) hit.bins = hit.bins.map((v, i) => v + c.bins[i]);
+      if (c.dow && hit.dow) hit.dow = hit.dow.map((v, i) => v + c.dow[i]);
+      if (c.cit != null) hit.cit = Math.round(((hit.cit ?? c.cit) * hit.n + c.cit * c.n) / w);
       hit.n = w;
     } else {
-      const z = { id: zones.length, lat: c.lat, lng: c.lng, n: c.n, spd: c.spd, bins: c.bins ? [...c.bins] : null };
+      const z = { id: zones.length, lat: c.lat, lng: c.lng, n: c.n, spd: c.spd, cit: c.cit, dow: c.dow ? [...c.dow] : null, bins: c.bins ? [...c.bins] : null };
       zones.push(z); zg.add(z);
     }
   }
@@ -164,7 +166,8 @@ function drawDots() {
     const lvl = Math.min(1, Math.sqrt(cell.n / fine.idx.max) * 1.15), ll = roads ? snapToRoad(roads, cell.lat, cell.lng) : [cell.lat, cell.lng];
     if (!ll || !vb.contains(ll)) continue;
     L.circleMarker(ll, { radius: r, stroke: false, fillColor: levelColor(lvl), fillOpacity: 0.4 + 0.45 * lvl })
-      .on('click', e => L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record within about 100 m`).openOn(map))
+      .on('click', e => { const area = cellGrid.near(cell.lat, cell.lng, 1000)[0], pat = area ? pattern(area) : '';
+        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here${area ? ` · area ${area.spd}% speeding, ${area.cit}% ticketed` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
       .addTo(dotLayer);
   }
 }
@@ -192,7 +195,7 @@ async function needTiles(keys) { // resolves true if anything new arrived
     fine.tiles.set(k, false);
     try {
       const [y, x] = k.split('_').map(Number), rows = await (await fetch(`data/fine/${k}.json`)).json();
-      for (const r of rows) fine.grid.add({ lat: y + r[0] / 1000, lng: x + r[1] / 1000, n: r[2], w: Math.min(1, Math.sqrt(r[2] / fine.idx.max) * 1.15), fine: 1 });
+      for (const r of rows) fine.grid.add({ lat: y + r[0] / (fine.idx.scale || 1000), lng: x + r[1] / (fine.idx.scale || 1000), n: r[2], w: Math.min(1, Math.sqrt(r[2] / fine.idx.max) * 1.15), fine: 1 });
       fine.tiles.set(k, true);
     } catch { fine.tiles.delete(k); }
   }));
@@ -257,10 +260,17 @@ function heatAround(here) {
 const COP_RAMP = ['#fff0a0', '#ffb02e', '#e8590c', '#e03131', '#8e0a0a', '#6a1b9a'];
 const levelColor = l => COP_RAMP[l > 0.92 ? 5 : l > 0.75 ? 4 : l > 0.5 ? 3 : l > 0.3 ? 2 : l > 0.12 ? 1 : 0];
 const zoneColor = levelColor;
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], SLOTS = ['midnight-4am', '4-8am', '8am-noon', 'noon-4pm', '4-8pm', '8pm-midnight'];
+function pattern(c) { // when this place is busiest, from its recorded stops
+  const top = a => a.indexOf(Math.max(...a)), out = [];
+  if (c.bins) { const tot = c.bins.reduce((a, b) => a + b, 0) || 1, i = top(c.bins); out.push(`busiest ${SLOTS[i]} (${Math.round(100 * c.bins[i] / tot)}% of stops)`); }
+  if (c.dow) { const tot = c.dow.reduce((a, b) => a + b, 0) || 1, fs = c.dow[5] + c.dow[6] + c.dow[0], wk = 100 * fs / tot; out.push(wk > 50 ? `Fri-Sun heavy (${Math.round(wk)}%)` : wk < 36 ? 'mostly weekdays' : `peak ${DAYS[top(c.dow)]}`); }
+  return out.join(' · ');
+}
 function zonePopup(z) {
   const tf = timeFactor(z.bins);
-  const now = tf > 1.2 ? '<br><b>Busier than usual at this hour</b>' : tf < 0.7 ? '<br>Usually quieter at this hour' : '';
-  return `<b>Cop zone ${esc(z.name)}</b><br>${z.n.toLocaleString()} stops on record · ${z.spd}% speeding${now}`;
+  const pat = pattern(z), now = tf > 1.2 ? '<br><b>Busier than usual at this hour</b>' : tf < 0.7 ? '<br>Usually quieter at this hour' : '';
+  return `<b>Cop zone ${esc(z.name)}</b><br>${z.n.toLocaleString()} stops on record · ${z.spd}% speeding${z.cit != null ? ' · ' + z.cit + '% ticketed' : ''}${pat ? '<br>' + pat : ''}${now}`;
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 

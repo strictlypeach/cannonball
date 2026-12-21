@@ -495,4 +495,4 @@ body.browse #fromRow,body.browse .stops,body.browse .sideBtns #swapBtn{display:n
 #hud:not([hidden]){animation:hudIn .6s ease}
 @media(prefers-reduced-motion:reduce){#hud:not([hidden]){animation:none}}
 
-#zoomRead{position:fixed;right:10px;top:50%;transform:translateY(-50%);z-index:900;background:var(--card,rgba(255,255,255,.92));color:var(--ink,#1d1d1f);font:600 12px/1.25 system-ui,sans-serif;padding:6px 8px;border-radius:10px;box-shadow:0 1px 6px rgba(0,0,0,.25);text-align:center;pointer-events:none;font-variant-numeric:tabular-nums;white-space:pre}
+#zoomRead{position:fixed;right:10px;top:50%;transform:translateY(-50%);z-index:900;background:rgba(28,28,32,.82);color:#fff;font:600 12px/1.25 system-ui,sans-serif;padding:6px 8px;border-radius:10px;box-shadow:0 1px 6px rgba(0,0,0,.25);text-align:center;pointer-events:none;font-variant-numeric:tabular-nums;white-space:pre}
