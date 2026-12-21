@@ -26,7 +26,7 @@ try {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
 const heat = L.heatLayer([], { radius: 22, blur: 18, minOpacity: 0.12, maxZoom: 12,
-  gradient: { 0.1: 'rgba(255,240,160,0.2)', 0.3: '#fff0a0', 0.5: '#ffb02e', 0.7: '#e8590c', 0.88: '#e03131', 1: '#8e0a0a' } }); // pale yellow, orange, dark orange, red, dark red = more likely
+  gradient: { 0.1: 'rgba(255,240,160,0.2)', 0.3: '#fff0a0', 0.5: '#ffb02e', 0.7: '#e8590c', 0.8: '#e03131', 0.92: '#8e0a0a', 1: '#6a1b9a' } }); // pale yellow, orange, dark orange, red, dark red, then purple for the very worst spots
 const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
 const zoneLayer = L.layerGroup(), routeLayer = L.layerGroup().addTo(map), dropLayer = L.layerGroup(), mineLayer = L.layerGroup();
 let pinA = null, pinB = null, meMarker = null;
@@ -126,6 +126,8 @@ setTimeout(heatLook, 0);
 // Close-up detail: 100 m cells in 1-degree tiles (data/fine/), fetched only where you're looking or driving.
 // Wherever a tile is loaded it replaces the coarse 1 km cells, in browse, route and drive views alike.
 const FINE_ZOOM = 12;
+// ~50 fine cells overlap each heat blob at zoom 12 (coarse had one), so each counts for less there; closer in, blobs shrink and fewer overlap
+const fineK = () => Math.min(1, 0.22 * Math.pow(3, Math.max(0, map.getZoom() - 12)));
 const fine = { idx: null, tiles: new Map(), grid: new Grid([]) }; // tile key -> loaded flag; grid holds the fine cells
 const tileKey = (lat, lng) => `${Math.floor(Math.round(lat * 1000) / 1000)}_${Math.floor(Math.round(lng * 1000) / 1000)}`;
 const fineHas = c => fine.tiles.get(tileKey(c.lat, c.lng)) === true;
@@ -144,8 +146,8 @@ async function needTiles(keys) { // resolves true if anything new arrived
   return want.length > 0;
 }
 const tilesBox = (s, w, n, e) => { const k = []; for (let y = Math.floor(s); y <= Math.floor(n); y++) for (let x = Math.floor(w); x <= Math.floor(e); x++) k.push(`${y}_${x}`); return k; };
-const cw = c => c.fine ? c.w : heatW(c);
-let fineBusy = false, lastHere = null, finePainted = false;
+const cw = c => c.fine ? c.w * fineK() : heatW(c);
+let fineBusy = false, lastHere = null;
 async function loadFine() { // what's on screen (browse), or the corridor / circle around you
   if (fineBusy || map.getZoom() < FINE_ZOOM && !route && !document.body.classList.contains('driving')) return;
   fineBusy = true;
@@ -159,15 +161,15 @@ async function loadFine() { // what's on screen (browse), or the corridor / circ
   fineBusy = false;
 }
 map.on('moveend zoomend', loadFine);
-map.on('zoomend', () => { const z = map.getZoom() >= FINE_ZOOM; if (z !== finePainted) { finePainted = z; if (cells.length) refreshHeat(); } }); // swap coarse <-> fine as you cross the line
+map.on('zoomend', () => { if (cells.length) { heatAt = null; refreshHeat(); } }); // swap coarse <-> fine as you cross the line
 function refreshHeat() { route ? heatCorridor() : document.body.classList.contains('driving') && lastHere ? heatAround(lastHere) : heatAll(); }
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
 const heatW = c => Math.min(1, Math.sqrt(c.n / maxStops) * 1.15);
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
 function heatAll() {
-  const z = map.getZoom() >= FINE_ZOOM, b = map.getBounds().pad(0.3);
+  const z = map.getZoom() >= FINE_ZOOM, k = fineK(), b = map.getBounds().pad(0.3);
   const pts = (z ? coarseLeft(cells) : cells).map(c => [c.lat, c.lng, heatW(c)]);
-  if (z && fine.grid.m.size) for (const c of fine.grid.near(map.getCenter().lat, map.getCenter().lng, map.getCenter().distanceTo(b.getNorthEast()))) pts.push([c.lat, c.lng, c.w]);
+  if (z && fine.grid.m.size) for (const c of fine.grid.near(map.getCenter().lat, map.getCenter().lng, map.getCenter().distanceTo(b.getNorthEast()))) pts.push([c.lat, c.lng, c.w * k]);
   heat.setLatLngs(pts);
 }
 const allNear = (lat, lng, r) => [...coarseLeft(cellGrid.near(lat, lng, r)), ...fine.grid.near(lat, lng, r)];
@@ -199,8 +201,8 @@ function heatAround(here) {
   loadFine();
 }
 // one five-step ramp for every cop-level color: pale yellow, orange, dark orange, red, dark red
-const COP_RAMP = ['#fff0a0', '#ffb02e', '#e8590c', '#e03131', '#8e0a0a'];
-const levelColor = l => COP_RAMP[l > 0.75 ? 4 : l > 0.5 ? 3 : l > 0.3 ? 2 : l > 0.12 ? 1 : 0];
+const COP_RAMP = ['#fff0a0', '#ffb02e', '#e8590c', '#e03131', '#8e0a0a', '#6a1b9a'];
+const levelColor = l => COP_RAMP[l > 0.92 ? 5 : l > 0.75 ? 4 : l > 0.5 ? 3 : l > 0.3 ? 2 : l > 0.12 ? 1 : 0];
 const zoneColor = levelColor;
 function zonePopup(z) {
   const tf = timeFactor(z.bins);
