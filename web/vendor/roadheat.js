@@ -11,7 +11,7 @@
       const v = i / 255; let j = 1; while (j < ST.length - 1 && ST[j][0] < v) j++;
       const a = ST[j - 1], b = ST[j], t = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0] || 1)));
       for (let c = 0; c < 3; c++) P[i * 4 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * t;
-      P[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t);
+      P[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t) * Math.min(1, Math.max(0, (v - 0.035) / 0.1)); // the faint tail is cut, so red cores don't wear a yellow halo
     } return P; };
   const PAL_D = mkPal(STOPS), PAL_L = mkPal(LIGHT);
   const SC = 0.5, NB = 12, keyOf = (la, ln) => Math.round(la * 1e5) * 4e7 + Math.round(ln * 1e5);
@@ -35,7 +35,7 @@
       const k = Math.max(1, Math.round(r)); let s = this._sprites.get(k); if (s) return s; if (this._sprites.size > 8) this._sprites.clear(); // few sizes cached: no memory growth while zooming
       s = document.createElement('canvas'); s.width = s.height = Math.ceil(k * 2) + 2;
       const x = s.getContext('2d'), g = x.createRadialGradient(s.width / 2, s.width / 2, 0, s.width / 2, s.width / 2, k);
-      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(.45, 'rgba(0,0,0,.68)'); g.addColorStop(.78, 'rgba(0,0,0,.14)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(.55, 'rgba(0,0,0,.88)'); g.addColorStop(.85, 'rgba(0,0,0,.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
       x.fillStyle = g; x.fillRect(0, 0, s.width, s.width); this._sprites.set(k, s); return s;
     },
     _points() { // zoomed out, merge neighbouring points once and reuse: 100k cells never need 100k projections per frame
@@ -82,11 +82,11 @@
         ang.push(Math.atan2(p1.y - p0.y, p1.x - p0.x));
       }
       const zz = m.getZoom(); c.style.filter = 'blur(' + (zz > 13 ? 2.2 : 1.2) + 'px)';
-      const cellPx = SC * 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = 1 / Math.sqrt(rho); // along-road reach at least ~2.6 cells, so strips run unbroken
+      const cellPx = SC * 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = Math.max(1 / Math.sqrt(rho), 1.5 / r); // along-road reach at least ~2.6 cells, so strips run unbroken
       for (const e of bins.values()) {
         const px = e.x / e.w, py = e.y / e.w, a = 1 - Math.exp(-e.w); if (a < 0.008) continue; // too faint to see: don't pay to draw it
         if (e.b === NB) { x.setTransform(1, 0, 0, 1, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
-        if (a > 0.04) { x.setTransform(1.3, 0, 0, 1.3, px, py); x.globalAlpha = a * .22; x.drawImage(sp, -S / 2, -S / 2); } // faint spill beside the road
+         // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
         x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .85 / Math.max(1, sx / Math.sqrt(rho)); x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
       }
