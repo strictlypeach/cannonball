@@ -109,11 +109,16 @@ function buildZones() {
 //   under 25%   widest blur       25-50%  the earlier, tighter blur
 //   50-75%      halfway between   75-100% no blur, just the individual zone circles
 const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 16));
+// One smooth curve for every setting, so a single zoom step never changes the look much:
+//   radius/blur shrink as data gets more precise; the saturation ceiling falls ~2.5x per zoom step
+//   (a blob covers 4x less ground each step); fine street-level data takes over smoothly at zoom 12.
+const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
-  const d = document.body.classList.contains('driving'), t = zoomPct();
-  const wide = Math.min(26, Math.max(14, 30 - (map.getZoom() - 5) * 3)) + (d ? 4 : 0);
-  const [r, b] = t < 0.25 ? [wide, wide * 0.95] : t < 0.5 ? [22, 18] : [(22 + wide) / 2, (18 + wide * 0.95) / 2];
-  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: b, minOpacity: d ? 0.3 : map.getZoom() < 10 ? 0.02 : 0.12, max: Math.max(1, Math.pow(2, (13 - map.getZoom()) / 2.6)) }; // far out, thousands of cells overlap: raise the ceiling so only the truly busy places turn red
+  const d = document.body.classList.contains('driving'), z = map.getZoom(), t = zoomPct();
+  const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), // metres per pixel
+    r = Math.min(60, Math.max(lerp(26, 9, (z - 6) / 8), 55 / mpp)) + (d ? 2 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
+    ceil = Math.max(0.5, z <= 12 ? Math.max(2.2, 416 * Math.pow(0.4, Math.max(0, z - 6))) : 2.2 * Math.pow(0.7, z - 12));
+  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: r * 0.8, minOpacity: d ? 0.12 : 0.03, max: ceil, maxZoom: z };
   if (showHeat) { if (!map.hasLayer(heat)) { L.setOptions(heat, opts); heat.addTo(map); } else heat.setOptions(opts); } else heat.remove();
   if (opt.zones && t >= 0.75) zoneLayer.addTo(map); else zoneLayer.remove();
 }
