@@ -70,10 +70,15 @@ function liftOf(c) {
   if (c.bins && c.dow) { const t = c.dow.reduce((a, b) => a + b, 0) || 1; l = timeFactor(c.bins) * Math.max(0.4, Math.min(2.5, c.dow[new Date().getDay()] / (t / 7))); }
   c._ls = sl; return c._l = Math.max(0.35, Math.min(3, l));
 }
+let coarseMap = null, coarseN = -1;
+function coarseAt(lat, lng) { // the 1 km cell a street-level cell sits in: one table lookup instead of a search
+  if (!coarseMap || coarseN !== cells.length) { coarseMap = new Map(cells.map(c => [Math.round(c.lat * 100) + ':' + Math.round(c.lng * 100), c])); coarseN = cells.length; }
+  return coarseMap.get(Math.round(lat * 100) + ':' + Math.round(lng * 100)) || coarseMap.get(Math.round(lat * 100 - 0.5) + ':' + Math.round(lng * 100 - 0.5)) || null;
+}
 function nowLift(c) {
   if (!opt.time) return 1;
   if (!c.fine) return liftOf(c);
-  if (c._p === undefined) c._p = cellGrid.near(c.lat, c.lng, 800)[0] || null;
+  if (c._p === undefined) c._p = coarseAt(c.lat, c.lng);
   return c._p ? liftOf(c._p) : 1;
 }
 const lw = c => Math.pow(nowLift(c), 1); // heat weight: busy-now places glow more, quiet-now places less
@@ -197,13 +202,18 @@ function buildRoads() { // the road lines the base map is drawing right now, as 
   }
   return { idx, lines };
 }
-function snapToRoad(roads, lat, lng, maxM = 150) { // nearest point on a drawn road within ~150 m: { ll, id, s (metres along that road) }, or null
-  const B = 0.001, ky = 111320, kx = 111320 * Math.cos(lat * Math.PI / 180), by = Math.floor(lat / B), bx = Math.floor(lng / B);
-  let best = null, bd = maxM * maxM;
-  const nb = Math.ceil(maxM / 100); for (let y = by - nb; y <= by + nb; y++) for (let x = bx - nb; x <= bx + nb; x++) for (const [p, q, id, seg, f0, f1] of roads.idx.get(y + ':' + x) || []) {
+function snapToRoad(roads, lat, lng, maxM = 150) { // nearest point on a drawn road within maxM metres: { ll, id, s (metres along that road) }, or null. Searches outward ring by ring and stops as soon as nothing nearer can exist.
+  const B = 0.001, ky = 111320, kx = 111320 * Math.cos(lat * Math.PI / 180), by = Math.floor(lat / B), bx = Math.floor(lng / B), cell = B * Math.min(kx, ky);
+  let best = null, bd = maxM * maxM; const nb = Math.ceil(maxM / (cell * 0.9));
+  const scan = (y, x) => { for (const [p, q, id, seg, f0, f1] of roads.idx.get(y + ':' + x) || []) {
     const ax = (p[1] - lng) * kx, ay = (p[0] - lat) * ky, dx = (q[1] - p[1]) * kx, dy = (q[0] - p[0]) * ky, L2 = dx * dx + dy * dy;
     const t = L2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / L2)) : 0, ex = ax + t * dx, ey = ay + t * dy, d = ex * ex + ey * ey;
     if (d < bd) { bd = d; const ln = roads.lines[id], segLen = ln.cum[seg + 1] - ln.cum[seg]; best = { ll: [lat + ey / ky, lng + ex / kx], id, seg, s: ln.cum[seg] + segLen * (f0 + (f1 - f0) * t) }; }
+  } };
+  for (let r = 0; r <= nb; r++) {
+    if (best && bd <= (Math.max(0, r - 1) * cell) ** 2) break; // everything left is farther than what we have
+    if (r === 0) scan(by, bx);
+    else { for (let x = bx - r; x <= bx + r; x++) { scan(by - r, x); scan(by + r, x); } for (let y = by - r + 1; y <= by + r - 1; y++) { scan(y, bx - r); scan(y, bx + r); } }
   }
   return best;
 }

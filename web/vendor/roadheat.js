@@ -24,7 +24,7 @@
     onAdd(m) {
       this._map = m;
       const c = this._c = L.DomUtil.create('canvas', 'leaflet-heatmap-layer leaflet-layer');
-      c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399'; // drawn at half resolution: 4x less work, and the upscale is the soft edge
+      c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399;transform-origin:0 0'; // drawn at half resolution: 4x less work, and the upscale is the soft edge
       L.DomUtil.addClass(c, 'leaflet-zoom-hide'); m.getContainer().appendChild(c);
       m.on('rotate resize', this._queue, this); m.on('move', this._mv, this); m.on('zoomstart', this._zs, this); m.on('zoomanim', this._za, this); m.on('zoom', this._zm, this); m.on('zoomend', this._ze, this); m.on('moveend', this._wantSnap, this); this._size(); this._wantSnap();
     },
@@ -34,11 +34,11 @@
       const m = this._map; if (!m || this._zooming || !this._dc) return;
       if (m.getBearing && m.getBearing()) return this._queue();
       this._c.style.transition = 'none'; this._c.style.transform = this._xf(this._dz, m.getSize(), m.latLngToContainerPoint(this._dc));
-      if (!this._pt) this._pt = setTimeout(() => { this._pt = 0; this._queue(); }, 90);
+      if (!this._pt) this._pt = setTimeout(() => { this._pt = 0; this._queue(); }, 400);
     },
     _zs() { this._zooming = true; },
     _xf(z, size, a) { // CSS transform that keeps the last drawing pinned to the map at zoom z; a = where the drawn centre point now sits on screen
-      const sc = Math.pow(2, z - this._dz); return `translate(${a.x - sc * size.x / 2}px,${a.y - sc * size.y / 2}px) scale(${sc})`;
+      const sc = Math.pow(2, z - this._dz); return `translate(${a.x + this._pw - sc * (size.x / 2 + this._pw)}px,${a.y + this._ph - sc * (size.y / 2 + this._ph)}px) scale(${sc})`;
     },
     _za(e) { // animated zoom (buttons, double-tap, wheel): glide to the target with the same easing the map uses
       if (!this._dc || (this._map.getBearing && this._map.getBearing())) return;
@@ -51,7 +51,13 @@
     },
     _ze() { this._zooming = false; if (this._map) { this._draw(); this._c.style.transition = ''; this._c.style.transform = ''; } },
     _queue() { if (this._map && !this._zooming && !this._f) this._f = requestAnimationFrame(() => { this._f = 0; if (this._map) this._draw(); }); },
-    _size() { this._c.style.willChange = 'transform'; const s = this._map.getSize(), SC = this._sc = Math.max(0.75, Math.min(1.3, window.devicePixelRatio || 1, Math.sqrt(1700000 / (s.x * s.y)))), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
+    _size() { // the canvas is 15% bigger on every side, so a pan can slide it without showing empty edges
+      this._c.style.willChange = 'transform';
+      const s = this._map.getSize(), pw = this._pw = Math.round(s.x * .1), ph = this._ph = Math.round(s.y * .1), tw = s.x + 2 * pw, th = s.y + 2 * ph,
+        SC = this._sc = Math.max(0.55, Math.min(1, window.devicePixelRatio || 1, Math.sqrt(1300000 / (tw * th))) * (this._q ||= 1)), w = Math.round(tw * SC), h = Math.round(th * SC);
+      if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h;
+      Object.assign(this._c.style, { width: tw + 'px', height: th + 'px', left: -pw + 'px', top: -ph + 'px' });
+    },
     _sprite(r, so = .35) { // soft round blob in black; alpha is all that matters
       so = Math.round(so * 10) / 10; const k = Math.max(1, Math.round(r)), ck = k + '|' + so; let s = this._sprites.get(ck); if (s) return s; if (this._sprites.size > 24) this._sprites.clear(); // few sizes cached: no memory growth while zooming
       s = document.createElement('canvas'); s.width = s.height = Math.ceil(k * 2) + 2;
@@ -88,18 +94,24 @@
       this._st = setTimeout(() => {
         if (!this._map || !this.options.look().snap) return;
         const roads = this.options.roads(); if (!roads) { if (this._retry = (this._retry || 0) + 1, this._retry < 6) this._wantSnap(); return; }
-        this._retry = 0; const b = m.getBounds().pad(0.15);
+        this._retry = 0; const b = m.getBounds().pad(0.2), list = this._points(), job = this._job = {}; // snapping runs in short slices so the map never freezes
         if (this._snaps.size > 250000) this._snaps.clear();
-        for (const p of this._points()) {
-          if (!b.contains([p[0], p[1]])) continue; const k = keyOf(p[0], p[1]); if (this._snaps.has(k)) continue;
-          const s = this.options.snap(roads, p[0], p[1]);
-          this._snaps.set(k, s ? { la: s.ll[0], ln: s.ll[1], b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
-        }
-        this._queue();
-      }, 120);
+        let i = 0;
+        const step = () => {
+          if (this._job !== job || !this._map) return;
+          const t0 = performance.now();
+          while (i < list.length && performance.now() - t0 < 6) {
+            const p = list[i++]; if (!b.contains([p[0], p[1]])) continue; const k = keyOf(p[0], p[1]); if (this._snaps.has(k)) continue;
+            const s = this.options.snap(roads, p[0], p[1]);
+            this._snaps.set(k, s ? { la: s.ll[0], ln: s.ll[1], b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
+          }
+          if (i < list.length) setTimeout(step, 0); else this._queue();
+        };
+        step();
+      }, 250);
     },
     _draw() {
-      const m = this._map, o = this.options, c = this._c, x = c.getContext('2d'); this._size();
+      const m = this._map, o = this.options, c = this._c, x = this._x ||= c.getContext('2d', { willReadFrequently: true }), t_start = performance.now(); this._size();
       const SC = this._sc, W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
@@ -109,7 +121,7 @@
         if (p[0] < s0 || p[0] > n0 || p[1] < w0 || p[1] > e0) continue; // off screen: skip before the costly projection
         let la = p[0], ln = p[1], b = NB;
         if (snapOn) { const s = this._snaps.get(keyOf(la, ln)); if (s) { la = s.la; ln = s.ln; b = s.b; } }
-        const q0 = m.latLngToContainerPoint([la, ln]), q = { x: q0.x * SC, y: q0.y * SC }; if (q.x < -pad || q.y < -pad || q.x > W + pad || q.y > H + pad) continue;
+        const q0 = m.latLngToContainerPoint([la, ln]), q = { x: (q0.x + this._pw) * SC, y: (q0.y + this._ph) * SC }; if (q.x < -pad || q.y < -pad || q.x > W + pad || q.y > H + pad) continue;
         const key = (Math.floor(q.x / bs) * 4096 + Math.floor(q.y / bs)) * 16 + b, w = p[2] * k, e = bins.get(key);
         if (e) { e.w += w; e.x += q.x * w; e.y += q.y * w; } else bins.set(key, { w, x: q.x * w, y: q.y * w, b });
       }
@@ -121,7 +133,7 @@
       const sy = wd / r, iso = 1.6 * sy, cap = this._capsule(r, wd, lk.soft); // sprite is as long as the strip; its width is the thin cross-section
       for (const e of bins.values()) {
         const px = e.x / e.w, py = e.y / e.w, a = Math.pow(1 - Math.exp(-e.w), lk.gamma || 1); if (a < 0.008) continue; // too faint to see: don't pay to draw it
-        if (e.b === NB) { x.setTransform(iso, 0, 0, iso, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
+        if (e.b === NB) { x.setTransform(iso, 0, 0, iso, px, py); x.globalAlpha = a * (snapOn ? .45 : 1); x.drawImage(sp, -S / 2, -S / 2); continue; }
          // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
         x.setTransform(cs, sn, -sn, cs, px, py); x.globalAlpha = a * .95; x.drawImage(cap, -cap.width / 2, -cap.height / 2); // the brush, laid along the road
@@ -131,7 +143,9 @@
       const lo = 0.25 * Math.max(0, 0.4 - (lk.soft ?? .35)), R = new Float32Array(256); // crisp zooms also cut the faint fringe, so dense lines don't swell into soft blobs
       for (let i = 0; i < 256; i++) R[i] = lo ? Math.min(1, Math.max(0, (i / 255 - lo) / 0.06)) : 1;
       for (let i = 3; i < d.length; i += 4) { const v = d[i]; if (v) { const j = v * 4; d[i - 3] = PAL[j]; d[i - 2] = PAL[j + 1]; d[i - 1] = PAL[j + 2]; d[i] = PAL[j + 3] * R[v]; } }
-      x.putImageData(im, 0, 0); this._dc = m.getCenter(); this._dz = m.getZoom(); c.style.transform = '';
+      x.putImageData(im, 0, 0); { const ms = performance.now() - t_start; this._ms = this._ms ? this._ms * .7 + ms * .3 : ms; // slow machine? quietly use fewer pixels; fast again? restore
+        if (this._ms > 40 && this._q > .6) { this._q = Math.max(.6, this._q * .85); this._ms = 0; } else if (this._ms && this._ms < 12 && this._q < 1) this._q = Math.min(1, this._q * 1.1); }
+      this._dc = m.getCenter(); this._dz = m.getZoom(); c.style.transform = '';
     }
   });
   L.roadHeat = (p, o) => new L.RoadHeat(p, o);
