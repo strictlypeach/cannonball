@@ -4,7 +4,11 @@
 // ---------- map ----------
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 const map = L.map('map', { zoomControl: false, maxZoom: 21, preferCanvas: true, rotate: true, bearing: 0, touchRotate: false, rotateControl: false, shiftKeyRotate: false }).setView([30.6, -97.6], 7);
-L.control.zoom({ position: 'bottomright' }).addTo(map);
+const zoomCtl = L.control.zoom({ position: 'bottomright' }).addTo(map);
+// bottom-right stack, top to bottom: scale bar (miles + km, like Google Maps), zoom level readout, then + / -
+L.control.scale({ position: 'bottomright', maxWidth: 90, metric: true, imperial: true }).addTo(map);
+new (L.Control.extend({ onAdd() { const d = L.DomUtil.create('div', 'leaflet-control'); d.id = 'zoomRead'; return d; } }))({ position: 'bottomright' }).addTo(map);
+zoomCtl.getContainer().parentNode.appendChild(zoomCtl.getContainer());
 // Base map: OpenFreeMap (free, no key), drawn by MapLibre underneath the Leaflet layers and kept in step
 // with position, zoom and heading. It has buildings and roads sized by type. Plain OSM tiles if the phone can't draw it.
 const ATTR = '<a href="https://openfreemap.org">OpenFreeMap</a> &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
@@ -55,11 +59,18 @@ function nearestPlace(lat, lng) {
   return `${fmtMi(bd)} ${compass(bearing(PLACES[best], [lat, lng]))} of ${best}`;
 }
 
+// Category filter (bottom-right menu): all stops, or just one kind. Houston/San Antonio style records only count what was cited.
+const CATS = { all: 'All stops', speed: 'Speeding', equip: 'Equipment (lights, tires, tint)', paper: 'Paperwork (license, plates, insurance)', moving: 'Other moving (signals, lanes, belts)' };
+const catIdx = { speed: 0, equip: 1, paper: 2, moving: 3 };
+let catFilter = 'all', maxBy = {};
+const cnt = c => catFilter === 'all' ? c.n : (c.cat ? c.cat[catIdx[catFilter]] : 0);
 function setData(json, label) {
   meta = json.meta || {};
-  cells = json.cells.map(c => ({ lat: c[0], lng: c[1], n: c[2], spd: c[3], bins: c[4], dow: c[5], cit: c[6] }));
+  cells = json.cells.map(c => ({ lat: c[0], lng: c[1], n: c[2], spd: c[3], bins: c[4], dow: c[5], cit: c[6] >= 0 ? c[6] : null, cat: c[7] }));
   const ns = cells.map(c => c.n).sort((a, b) => a - b);
   maxStops = Math.max(1, ns[Math.floor(ns.length * 0.99)] || 1); // 99th percentile, so a few huge city cells don't wash out every other road
+  maxBy = { all: maxStops };
+  for (const k in catIdx) { const v = cells.map(c => c.cat?.[catIdx[k]] || 0).filter(x => x > 0).sort((a, b) => a - b); maxBy[k] = Math.max(1, v[Math.floor(v.length * 0.99)] || 1); }
   cellGrid = new Grid(cells);
   buildZones();
   route ? heatCorridor() : heatAll();
@@ -126,33 +137,45 @@ function heatLook() {
   zoneLayer.remove(); // the big 1 km circles were the grid; close in, dots on the road itself take over (below)
   scheduleDots();
 }
-// ---------- close-up dots (zoom 16+): small circles sitting on the road itself, so no grid ever shows ----------
-const dotLayer = L.layerGroup();
+// ---------- close-up dots + strips (zoom 16+): small circles on the road itself, joined along the road into "zones" ----------
+const dotLayer = L.layerGroup(), STRIP_GAP = 260; // dots closer than this along the same road are joined into one strip
 let dotTimer = 0;
-function roadIndex() { // the road lines the base map is drawing right now, cut into short pieces and bucketed on a grid
+function roadIndex() { // the road lines the base map is drawing right now, as short pieces bucketed on a grid, plus whole lines for strips
   if (!gl || !gl.isStyleLoaded()) return null;
   const ids = gl.getStyle().layers.filter(l => l['source-layer'] === 'transportation' && l.type === 'line').map(l => l.id);
   if (!ids.length) return null;
-  const B = 0.001, idx = new Map(), skip = /^(path|track|rail|transit|ferry|pier|service)$/;
-  const add = (a, b) => { const n = Math.max(1, Math.ceil(Math.max(Math.abs(a[1] - b[1]), Math.abs(a[0] - b[0])) / B));
-    for (let i = 0; i < n; i++) { const p = [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n], q = [a[0] + (b[0] - a[0]) * (i + 1) / n, a[1] + (b[1] - a[1]) * (i + 1) / n];
-      const k = Math.floor(p[0] / B) + ':' + Math.floor(p[1] / B); (idx.get(k) || idx.set(k, []).get(k)).push([p, q]); } };
+  const B = 0.001, idx = new Map(), lines = [], skip = /^(path|track|rail|transit|ferry|pier|service)$/;
+  const addLine = ln => {
+    const id = lines.length, ky = 111320, kx = 111320 * Math.cos(ln[0][1] * Math.PI / 180), cum = [0], pts = ln.map(q => [q[1], q[0]]);
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot((pts[i][1] - pts[i - 1][1]) * kx, (pts[i][0] - pts[i - 1][0]) * ky));
+    lines.push({ pts, cum });
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], n = Math.max(1, Math.ceil(Math.max(Math.abs(a[1] - b[1]), Math.abs(a[0] - b[0])) / B));
+      for (let j = 0; j < n; j++) { const p = [a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n], q = [a[0] + (b[0] - a[0]) * (j + 1) / n, a[1] + (b[1] - a[1]) * (j + 1) / n];
+        const k = Math.floor(p[0] / B) + ':' + Math.floor(p[1] / B); (idx.get(k) || idx.set(k, []).get(k)).push([p, q, id, i - 1, j / n, (j + 1) / n]); }
+    }
+  };
   for (const f of gl.queryRenderedFeatures({ layers: ids })) {
     if (skip.test(f.properties?.class || '')) continue;
-    const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
-    for (const ln of lines) for (let i = 1; i < ln.length; i++) add([ln[i - 1][1], ln[i - 1][0]], [ln[i][1], ln[i][0]]);
+    const g = f.geometry;
+    for (const ln of g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : []) if (ln.length > 1) addLine(ln);
   }
-  return idx;
+  return { idx, lines };
 }
-function snapToRoad(idx, lat, lng) { // nearest point on a drawn road within ~150 m, else null (a dot with no road nearby isn't shown)
+function snapToRoad(roads, lat, lng) { // nearest point on a drawn road within ~150 m: { ll, id, s (metres along that road) }, or null
   const B = 0.001, ky = 111320, kx = 111320 * Math.cos(lat * Math.PI / 180), by = Math.floor(lat / B), bx = Math.floor(lng / B);
   let best = null, bd = 150 * 150;
-  for (let y = by - 2; y <= by + 2; y++) for (let x = bx - 2; x <= bx + 2; x++) for (const [p, q] of idx.get(y + ':' + x) || []) {
+  for (let y = by - 2; y <= by + 2; y++) for (let x = bx - 2; x <= bx + 2; x++) for (const [p, q, id, seg, f0, f1] of roads.idx.get(y + ':' + x) || []) {
     const ax = (p[1] - lng) * kx, ay = (p[0] - lat) * ky, dx = (q[1] - p[1]) * kx, dy = (q[0] - p[0]) * ky, L2 = dx * dx + dy * dy;
     const t = L2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / L2)) : 0, ex = ax + t * dx, ey = ay + t * dy, d = ex * ex + ey * ey;
-    if (d < bd) { bd = d; best = [lat + ey / ky, lng + ex / kx]; }
+    if (d < bd) { bd = d; const ln = roads.lines[id], segLen = ln.cum[seg + 1] - ln.cum[seg]; best = { ll: [lat + ey / ky, lng + ex / kx], id, seg, s: ln.cum[seg] + segLen * (f0 + (f1 - f0) * t) }; }
   }
   return best;
+}
+function pathBetween(roads, a, b) { // the stretch of road between two snapped dots, following its curves
+  const ln = roads.lines[a.id], pts = [a.ll];
+  for (let i = 0; i < ln.pts.length; i++) if (ln.cum[i] > a.s && ln.cum[i] < b.s) pts.push(ln.pts[i]);
+  pts.push(b.ll); return pts;
 }
 function drawDots() {
   dotLayer.clearLayers();
@@ -161,13 +184,29 @@ function drawDots() {
   if (!map.hasLayer(dotLayer)) dotLayer.addTo(map);
   const c = map.getCenter(), vb = map.getBounds().pad(0.05), rad = c.distanceTo(vb.getNorthEast());
   const mpp = 156543 * Math.cos(c.lat * Math.PI / 180) / Math.pow(2, z), r = Math.min(26, Math.max(4, 10 / mpp)); // ~10 m wide, never bigger than 26 px
-  const roads = roadIndex();
+  const roads = roadIndex(), dots = [];
   for (const cell of fine.grid.near(c.lat, c.lng, rad)) {
-    const lvl = Math.min(1, Math.sqrt(cell.n / fine.idx.max) * 1.15), ll = roads ? snapToRoad(roads, cell.lat, cell.lng) : [cell.lat, cell.lng];
-    if (!ll || !vb.contains(ll)) continue;
-    L.circleMarker(ll, { radius: r, stroke: false, fillColor: levelColor(lvl), fillOpacity: 0.4 + 0.45 * lvl })
+    const w = fineW(cell); if (!w) continue;
+    const sn = roads ? snapToRoad(roads, cell.lat, cell.lng) : null;
+    if (!sn || !vb.contains(sn.ll)) continue;
+    dots.push({ cell, lvl: w, ...sn });
+  }
+  // strips first (underneath): consecutive dots on the same road, close together, are one monitored stretch
+  const byRoad = new Map();
+  for (const d of dots) (byRoad.get(d.id) || byRoad.set(d.id, []).get(d.id)).push(d);
+  for (const list of byRoad.values()) {
+    list.sort((p, q) => p.s - q.s);
+    for (let i = 1; i < list.length; i++) {
+      const p = list[i - 1], q = list[i];
+      if (q.s - p.s > STRIP_GAP) continue;
+      L.polyline(pathBetween(roads, p, q), { color: levelColor((p.lvl + q.lvl) / 2), weight: r * 1.5, opacity: 0.42, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(dotLayer);
+    }
+  }
+  for (const d of dots) {
+    const cell = d.cell;
+    L.circleMarker(d.ll, { radius: r, stroke: false, fillColor: levelColor(d.lvl), fillOpacity: 0.4 + 0.45 * d.lvl })
       .on('click', e => { const area = cellGrid.near(cell.lat, cell.lng, 1000)[0], pat = area ? pattern(area) : '';
-        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here${area ? ` · area ${area.spd}% speeding, ${area.cit}% ticketed` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
+        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here<br><small>speeding ${cell.k[0]} · equipment ${cell.k[1]} · paperwork ${cell.k[2]} · other ${cell.k[3]}</small>${area ? `<br>area: ${area.spd}% speeding${area.cit != null ? ', ' + area.cit + '% ticketed' : ''}` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
       .addTo(dotLayer);
   }
 }
@@ -195,14 +234,15 @@ async function needTiles(keys) { // resolves true if anything new arrived
     fine.tiles.set(k, false);
     try {
       const [y, x] = k.split('_').map(Number), rows = await (await fetch(`data/fine/${k}.json`)).json();
-      for (const r of rows) fine.grid.add({ lat: y + r[0] / (fine.idx.scale || 1000), lng: x + r[1] / (fine.idx.scale || 1000), n: r[2], w: Math.min(1, Math.sqrt(r[2] / fine.idx.max) * 1.15), fine: 1 });
+      for (const r of rows) fine.grid.add({ lat: y + r[0] / fine.idx.scale, lng: x + r[1] / fine.idx.scale, k: r.slice(2, 6), n: r[2] + r[3] + r[4] + r[5], fine: 1 });
       fine.tiles.set(k, true);
     } catch { fine.tiles.delete(k); }
   }));
   return want.length > 0;
 }
 const tilesBox = (s, w, n, e) => { const k = []; for (let y = Math.floor(s); y <= Math.floor(n); y++) for (let x = Math.floor(w); x <= Math.floor(e); x++) k.push(`${y}_${x}`); return k; };
-const cw = c => c.fine ? c.w * fineK() : heatW(c);
+const fineW = c => { const v = catFilter === 'all' ? c.n : c.k[catIdx[catFilter]]; return v ? Math.min(1, Math.sqrt(v / (fine.idx.max[catFilter] || 1)) * 1.15) : 0; };
+const cw = c => c.fine ? fineW(c) * fineK() : heatW(c);
 let fineBusy = false, lastHere = null;
 async function loadFine() { // what's on screen (browse), or the corridor / circle around you
   if (fineBusy || map.getZoom() < FINE_ZOOM && !route && !document.body.classList.contains('driving')) return;
@@ -220,12 +260,12 @@ map.on('moveend zoomend', loadFine);
 map.on('zoomend', () => { if (cells.length) { heatAt = null; refreshHeat(); scheduleDots(); } }); // swap coarse <-> fine as you cross the line
 function refreshHeat() { route ? heatCorridor() : document.body.classList.contains('driving') && lastHere ? heatAround(lastHere) : heatAll(); }
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
-const heatW = c => Math.min(1, Math.pow(c.n / maxStops, map.getZoom() < 10 ? 0.7 : 0.5) * 1.15); // far out, a steeper curve so quiet roads stay quiet and busy ones stand out
+const heatW = c => Math.min(1, Math.pow(cnt(c) / (maxBy[catFilter] || maxStops), map.getZoom() < 10 ? 0.7 : 0.5) * 1.15); // far out, a steeper curve so quiet roads stay quiet and busy ones stand out
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
 function heatAll() {
   const z = map.getZoom() >= FINE_ZOOM, k = fineK(), b = map.getBounds().pad(0.3);
-  const pts = (z ? coarseLeft(cells) : cells).map(c => [c.lat, c.lng, heatW(c)]);
-  if (z && fine.grid.m.size) for (const c of fine.grid.near(map.getCenter().lat, map.getCenter().lng, map.getCenter().distanceTo(b.getNorthEast()))) pts.push([c.lat, c.lng, c.w * k]);
+  const pts = (z ? coarseLeft(cells) : cells).filter(c => cnt(c) > 0).map(c => [c.lat, c.lng, heatW(c)]);
+  if (z && fine.grid.m.size) for (const c of fine.grid.near(map.getCenter().lat, map.getCenter().lng, map.getCenter().distanceTo(b.getNorthEast()))) { const w = fineW(c); if (w) pts.push([c.lat, c.lng, w * k]); }
   heat.setLatLngs(pts);
 }
 const allNear = (lat, lng, r) => [...coarseLeft(cellGrid.near(lat, lng, r)), ...fine.grid.near(lat, lng, r)];
@@ -282,5 +322,5 @@ async function loadData() {
 }
 
 // zoom readout (right edge): exact level + where it sits on our 0-100% scale (zoom 5 = 0%, zoom 21 = 100%), for tuning each level
-function showZoom() { const el = document.getElementById('zoomRead'); if (el) el.textContent = `z${map.getZoom().toFixed(1)}\n${Math.round(zoomPct() * 100)}%`; }
+function showZoom() { const el = document.getElementById('zoomRead'); if (el) el.textContent = `z${map.getZoom().toFixed(1)} · ${Math.round(zoomPct() * 100)}%`; }
 map.on('zoom zoomend', showZoom); setTimeout(showZoom, 0);

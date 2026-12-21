@@ -71,7 +71,10 @@
   <div class="mapFabs">
     <button id="dirFab" class="fab primary" aria-label="Directions" title="Directions"><svg viewBox="0 0 24 24"><path d="M21.71 11.29 12.71 2.29a1 1 0 0 0-1.42 0l-9 9a1 1 0 0 0 0 1.42l9 9a1 1 0 0 0 1.42 0l9-9a1 1 0 0 0 0-1.42ZM14 14.5V12h-4v3H8v-4a1 1 0 0 1 1-1h5V7.5l3.5 3.5-3.5 3.5Z"/></svg></button>
   </div>
-  <div id="zoomRead" title="Map zoom level and how far along the 0-100% scale">z–</div>
+  <div id="filterWrap">
+    <button id="filterFab" class="fab" aria-label="Filter stops" title="Filter stops"><svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M3 5h18l-7 8v6l-4-2v-4z"/></svg><i id="filterDot" hidden></i></button>
+    <div id="filterMenu" hidden></div>
+  </div>
 <span id="dataChip" class="dataChip" hidden></span>
 
   <!-- Bottom sheet -->
@@ -406,6 +409,10 @@
   <div id="toast" role="status" aria-live="polite"></div>
 </main>
 
+<div id="insights" hidden>
+  <div class="insHead"><b>Data lab</b><button id="insClose" aria-label="Close">&times;</button></div>
+  <div id="insBody"></div>
+</div>
 <script src="vendor/leaflet.js"></script>
 <script src="vendor/leaflet-rotate.js"></script>
 <script src="vendor/maplibre-gl.js"></script>
@@ -422,5 +429,6 @@
 <script src="js/70-intro.js"></script>
 <script src="js/80-extras.js"></script>
 <script src="js/90-ui.js"></script>
+<script src="js/95-insights.js"></script>
 </body>
 </html>
