@@ -2,11 +2,12 @@
 (() => {
   const menu = $('filterMenu'), fab = $('filterFab');
   const draw = () => {
-    menu.innerHTML = Object.entries(CATS).map(([k, v]) => `<button data-k="${k}" class="${k === catFilter ? 'on' : ''}"><i></i>${v}</button>`).join('') + '<hr><button data-k="_lab"><i></i>Data lab: patterns &amp; charts</button>';
+    menu.innerHTML = Object.entries(CATS).map(([k, v]) => `<button data-k="${k}" class="${k === catFilter ? 'on' : ''}"><i></i>${v}</button>`).join('') + `<hr><label class="inten">Intensity<input type="range" id="heatOp" min="15" max="100" value="${Math.round((opt.heatOp ?? 1) * 100)}"></label><hr><button data-k="_lab"><i></i>Data lab: patterns &amp; charts</button>`;
     $('filterDot').hidden = catFilter === 'all';
   };
   fab.onclick = e => { e.stopPropagation(); draw(); menu.hidden = !menu.hidden; };
   document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.hidden = true; });
+  menu.addEventListener('input', e => { if (e.target.id !== 'heatOp') return; opt.heatOp = e.target.value / 100; store.set('opt', opt); heat.redraw(); scheduleDots(); });
   menu.onclick = e => {
     const k = e.target.closest('button')?.dataset.k; if (!k) return;
     menu.hidden = true;

@@ -31,6 +31,7 @@ try {
 }
 let heatLive = { r: 20, d0: 2600, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
 const heat = L.roadHeat([], {
+  opacity: () => opt.heatOp ?? 1, // the driver's intensity slider (filter menu)
   look() { // physical scale: stops per km², so the same crowding gets the same colour at every zoom
     const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), r = heatLive.r, rkm = r * mpp / 1000;
     const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.4); // wide views average over more ground, so lean a little toward visibility
@@ -206,12 +207,12 @@ function drawDots() {
     for (let i = 1; i < list.length; i++) {
       const p = list[i - 1], q = list[i];
       if (q.s - p.s > STRIP_GAP) continue;
-      L.polyline(pathBetween(roads, p, q), { color: levelColor((p.lvl + q.lvl) / 2), weight: r * 1.5, opacity: 0.42, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(dotLayer);
+      L.polyline(pathBetween(roads, p, q), { color: levelColor((p.lvl + q.lvl) / 2), weight: r * 1.5, opacity: 0.42 * (opt.heatOp ?? 1), lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(dotLayer);
     }
   }
   for (const d of dots) {
     const cell = d.cell;
-    L.circleMarker(d.ll, { radius: r, stroke: false, fillColor: levelColor(d.lvl), fillOpacity: 0.4 + 0.45 * d.lvl })
+    L.circleMarker(d.ll, { radius: r, stroke: false, fillColor: levelColor(d.lvl), fillOpacity: (0.4 + 0.45 * d.lvl) * (opt.heatOp ?? 1) })
       .on('click', e => { const area = cellGrid.near(cell.lat, cell.lng, 1000)[0], pat = area ? pattern(area) : '';
         L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here<br><small>speeding ${cell.k[0]} · equipment ${cell.k[1]} · paperwork ${cell.k[2]} · other ${cell.k[3]}</small>${area ? `<br>area: ${area.spd}% speeding${area.cit != null ? ', ' + area.cit + '% ticketed' : ''}` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
       .addTo(dotLayer);

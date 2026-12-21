@@ -21,7 +21,7 @@
     onAdd(m) {
       this._map = m;
       const c = this._c = L.DomUtil.create('canvas', 'leaflet-heatmap-layer leaflet-layer');
-      c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399';
+      c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399;filter:blur(1.2px)';
       L.DomUtil.addClass(c, 'leaflet-zoom-hide'); m.getContainer().appendChild(c);
       m.on('move rotate zoom resize', this._queue, this); m.on('moveend', this._wantSnap, this); this._size(); this._wantSnap();
     },
@@ -54,7 +54,8 @@
       const m = this._map, o = this.options, c = this._c, x = c.getContext('2d'); this._size();
       const W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H);
       if (!this._pts.length) return;
-      const lk = o.look(), r = lk.r, k = lk.k, rho = lk.rho || 1, bs = Math.max(3, r / 4), pad = r * 1.5, snapOn = rho > 1.05;
+      if (o.opacity) c.style.opacity = o.opacity();
+      const lk = o.look(), r = lk.r, k = lk.k, rho = lk.rho || 1, bs = Math.max(2, r / 6), pad = r * 1.5, snapOn = rho > 1.05;
       const bins = new Map();
       for (const p of this._pts) {
         let la = p[0], ln = p[1], b = NB;
@@ -68,13 +69,13 @@
         const f = (i + .5) * Math.PI / NB, d = 0.001, p0 = m.latLngToContainerPoint(cen), p1 = m.latLngToContainerPoint([cen.lat + Math.sin(f) * d, cen.lng + Math.cos(f) * d / Math.cos(cen.lat * Math.PI / 180)]);
         ang.push(Math.atan2(p1.y - p0.y, p1.x - p0.x));
       }
-      const sx = Math.sqrt(rho), sy = 1 / sx;
+      const cellPx = 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), sx = Math.max(Math.sqrt(rho), 2.6 * cellPx / r), sy = 1 / Math.sqrt(rho); // along-road reach at least ~2.6 cells, so strips run unbroken
       for (const e of bins.values()) {
         const px = e.x / e.w, py = e.y / e.w, a = 1 - Math.exp(-e.w);
         if (e.b === NB) { x.setTransform(1, 0, 0, 1, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
         x.setTransform(1.3, 0, 0, 1.3, px, py); x.globalAlpha = a * .22; x.drawImage(sp, -S / 2, -S / 2); // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
-        x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .85; x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
+        x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .85 / Math.max(1, sx / Math.sqrt(rho)); x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
       }
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1;
       const im = x.getImageData(0, 0, W, H), d = im.data;

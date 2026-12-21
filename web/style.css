@@ -512,6 +512,8 @@ body.browse #filterWrap{display:block;position:absolute;z-index:700;right:calc(1
 #filterMenu button.on{background:var(--fill);font-weight:600}
 #filterMenu button i{width:10px;height:10px;border-radius:50%;background:var(--fill2);flex:none}
 #filterMenu button.on i{background:var(--orange)}
+#filterMenu .inten{display:flex;gap:12px;align-items:center;padding:8px 12px;font-size:14px}
+#filterMenu .inten input{flex:1;accent-color:var(--orange)}
 #filterMenu hr{border:0;border-top:1px solid var(--line);margin:4px 8px}
 /* data lab */
 #insights{position:fixed;inset:0;z-index:2000;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
