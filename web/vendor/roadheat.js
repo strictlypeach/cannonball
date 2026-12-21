@@ -26,11 +26,32 @@
       const c = this._c = L.DomUtil.create('canvas', 'leaflet-heatmap-layer leaflet-layer');
       c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399'; // drawn at half resolution: 4x less work, and the upscale is the soft edge
       L.DomUtil.addClass(c, 'leaflet-zoom-hide'); m.getContainer().appendChild(c);
-      m.on('move rotate zoom resize', this._queue, this); m.on('moveend', this._wantSnap, this); this._size(); this._wantSnap();
+      m.on('rotate resize', this._queue, this); m.on('move', this._mv, this); m.on('zoomstart', this._zs, this); m.on('zoomanim', this._za, this); m.on('zoom', this._zm, this); m.on('zoomend', this._ze, this); m.on('moveend', this._wantSnap, this); this._size(); this._wantSnap();
     },
-    onRemove(m) { m.getContainer().removeChild(this._c); m.off('move rotate zoom resize', this._queue, this); m.off('moveend', this._wantSnap, this); this._map = null; },
-    _queue() { if (this._map && !this._f) this._f = requestAnimationFrame(() => { this._f = 0; if (this._map) this._draw(); }); },
-    _size() { const s = this._map.getSize(), SC = this._sc = Math.max(0.5, Math.min(1, Math.sqrt(700000 / (s.x * s.y)))), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
+    onRemove(m) { m.getContainer().removeChild(this._c); m.off('rotate resize', this._queue, this); m.off('move', this._mv, this); m.off('zoomstart', this._zs, this); m.off('zoomanim', this._za, this); m.off('zoom', this._zm, this); m.off('zoomend', this._ze, this); m.off('moveend', this._wantSnap, this); this._map = null; },
+    // While zooming, the finished picture is scaled and slid with the map instead of being redrawn each frame (no flicker, far less work).
+    _mv() { // panning: slide the finished picture with the map, and repaint the newly revealed edge at most every ~90 ms
+      const m = this._map; if (!m || this._zooming || !this._dc) return;
+      if (m.getBearing && m.getBearing()) return this._queue();
+      this._c.style.transition = 'none'; this._c.style.transform = this._xf(this._dz, m.getSize(), m.latLngToContainerPoint(this._dc));
+      if (!this._pt) this._pt = setTimeout(() => { this._pt = 0; this._queue(); }, 90);
+    },
+    _zs() { this._zooming = true; },
+    _xf(z, size, a) { // CSS transform that keeps the last drawing pinned to the map at zoom z; a = where the drawn centre point now sits on screen
+      const sc = Math.pow(2, z - this._dz); return `translate(${a.x - sc * size.x / 2}px,${a.y - sc * size.y / 2}px) scale(${sc})`;
+    },
+    _za(e) { // animated zoom (buttons, double-tap, wheel): glide to the target with the same easing the map uses
+      if (!this._dc || (this._map.getBearing && this._map.getBearing())) return;
+      const m = this._map, size = m.getSize(), a = m.project(this._dc, e.zoom).subtract(m.project(e.center, e.zoom)).add(size.divideBy(2));
+      this._c.style.transition = 'transform .25s cubic-bezier(0,0,.25,1)'; this._c.style.transform = this._xf(e.zoom, size, a);
+    },
+    _zm() { // pinch: follow every frame
+      if (!this._dc || !this._zooming || this._map._animatingZoom) return;
+      const m = this._map; this._c.style.transition = 'none'; this._c.style.transform = this._xf(m.getZoom(), m.getSize(), m.latLngToContainerPoint(this._dc));
+    },
+    _ze() { this._zooming = false; if (this._map) { this._draw(); this._c.style.transition = ''; this._c.style.transform = ''; } },
+    _queue() { if (this._map && !this._zooming && !this._f) this._f = requestAnimationFrame(() => { this._f = 0; if (this._map) this._draw(); }); },
+    _size() { this._c.style.willChange = 'transform'; const s = this._map.getSize(), SC = this._sc = Math.max(0.75, Math.min(1.3, window.devicePixelRatio || 1, Math.sqrt(1700000 / (s.x * s.y)))), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
     _sprite(r, so = .35) { // soft round blob in black; alpha is all that matters
       so = Math.round(so * 10) / 10; const k = Math.max(1, Math.round(r)), ck = k + '|' + so; let s = this._sprites.get(ck); if (s) return s; if (this._sprites.size > 24) this._sprites.clear(); // few sizes cached: no memory growth while zooming
       s = document.createElement('canvas'); s.width = s.height = Math.ceil(k * 2) + 2;
@@ -45,7 +66,22 @@
       const lv = Math.max(1, Math.round(Math.log2(bd / 0.004))); if (this._lod[lv]) return this._lod[lv];
       const B = 0.004 * Math.pow(2, lv), g = new Map();
       for (const p of this._pts) { const k = Math.floor(p[0] / B) * 100003 + Math.floor(p[1] / B), e = g.get(k); if (e) { e[0] += p[0] * p[2]; e[1] += p[1] * p[2]; e[2] += p[2]; } else g.set(k, [p[0] * p[2], p[1] * p[2], p[2]]); }
+      for (const k in this._lod) if (Math.abs(k - lv) > 1) delete this._lod[k]; // keep only neighbouring detail levels in memory
       return this._lod[lv] = [...g.values()].filter(e => e[2] > 0).map(e => [e[0] / e[2], e[1] / e[2], e[2]]);
+    },
+    _capsule(l, w, so) { // a road-shaped brush: even along its length, rounded ends, soft across. Overlapping brushes merge into a smooth, unbeaded line.
+      so = Math.round(so * 10) / 10; const L = Math.max(2, Math.round(l)), Wd = Math.max(1, Math.round(w * 10) / 10), ck = 'c' + L + '|' + Wd + '|' + so;
+      let c = this._sprites.get(ck); if (c) return c; if (this._sprites.size > 24) this._sprites.clear();
+      const u = (a, b) => a + (b - a) * so, ST = [[0, 1], [u(.85, .4), u(.9, .7)], [u(.97, .72), u(.25, .16)], [1, 0]];
+      const cw = 2 * L + 2, ch = Math.ceil(2 * Wd) + 2; c = document.createElement('canvas'); c.width = cw; c.height = ch;
+      const x = c.getContext('2d'), im = x.createImageData(cw, ch), d = im.data;
+      for (let j = 0; j < ch; j++) for (let i = 0; i < cw; i++) {
+        const t = Math.abs(j + .5 - ch / 2) / Wd, e = Math.abs(i + .5 - cw / 2) / L; if (t >= 1 || e >= 1) continue;
+        let k = 1; while (k < 3 && ST[k][0] < t) k++; const a0 = ST[k - 1], a1 = ST[k], across = a0[1] + (a1[1] - a0[1]) * (t - a0[0]) / (a1[0] - a0[0] || 1);
+        const along = e < .5 ? 1 : .5 * (1 + Math.cos(Math.PI * (e - .5) / .5));
+        d[(j * cw + i) * 4 + 3] = 255 * across * along;
+      }
+      x.putImageData(im, 0, 0); this._sprites.set(ck, c); return c;
     },
     _wantSnap() { // after the map settles, pull points on screen onto the roads it is drawing
       clearTimeout(this._st); const m = this._map; if (!m || !this.options.roads) return;
@@ -82,20 +118,20 @@
         const f = (i + .5) * Math.PI / NB, d = 60 * 360 / (256 * Math.pow(2, m.getZoom())), p0 = m.latLngToContainerPoint(cen), p1 = m.latLngToContainerPoint([cen.lat + Math.sin(f) * d, cen.lng + Math.cos(f) * d / Math.cos(cen.lat * Math.PI / 180)]);
         ang.push(Math.atan2(p1.y - p0.y, p1.x - p0.x));
       }
-      const sx = 1, sy = wd / r, iso = 1.6 * sy; // sprite is as long as the strip; its width is the thin cross-section
+      const sy = wd / r, iso = 1.6 * sy, cap = this._capsule(r, wd, lk.soft); // sprite is as long as the strip; its width is the thin cross-section
       for (const e of bins.values()) {
         const px = e.x / e.w, py = e.y / e.w, a = Math.pow(1 - Math.exp(-e.w), lk.gamma || 1); if (a < 0.008) continue; // too faint to see: don't pay to draw it
         if (e.b === NB) { x.setTransform(iso, 0, 0, iso, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
          // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
-        x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .9; x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
+        x.setTransform(cs, sn, -sn, cs, px, py); x.globalAlpha = a * .95; x.drawImage(cap, -cap.width / 2, -cap.height / 2); // the brush, laid along the road
       }
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1;
       const PAL = o.light && o.light() ? PAL_L : PAL_D, im = x.getImageData(0, 0, W, H), d = im.data;
       const lo = 0.25 * Math.max(0, 0.4 - (lk.soft ?? .35)), R = new Float32Array(256); // crisp zooms also cut the faint fringe, so dense lines don't swell into soft blobs
       for (let i = 0; i < 256; i++) R[i] = lo ? Math.min(1, Math.max(0, (i / 255 - lo) / 0.06)) : 1;
       for (let i = 3; i < d.length; i += 4) { const v = d[i]; if (v) { const j = v * 4; d[i - 3] = PAL[j]; d[i - 2] = PAL[j + 1]; d[i - 1] = PAL[j + 2]; d[i] = PAL[j + 3] * R[v]; } }
-      x.putImageData(im, 0, 0);
+      x.putImageData(im, 0, 0); this._dc = m.getCenter(); this._dz = m.getZoom(); c.style.transform = '';
     }
   });
   L.roadHeat = (p, o) => new L.RoadHeat(p, o);

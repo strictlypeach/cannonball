@@ -157,9 +157,9 @@ function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
   // Zoom 13 is the reference. Going out, lines get progressively thinner (w) and longer along the road (l), so they join up like capillaries.
-  const ZS = [5, 6, 7, 8, 9, 10, 11, 12, 13], W = [1.0, 1.2, 1.5, 1.9, 2.3, 2.7, 3.0, 3.3, 3.67], Ln = [12, 12, 14, 16, 18, 20, 22, 24, 27];
+  const ZS = [5, 6, 7, 8, 9, 10, 11, 12, 13], W = [1.0, 1.2, 1.5, 1.9, 2.3, 2.7, 3.0, 3.3, 3.67], Ln = [16, 16, 18, 20, 22, 25, 28, 31, 34];
   const at = (arr) => { if (z <= ZS[0]) return arr[0]; for (let i = 1; i < ZS.length; i++) if (z <= ZS[i]) return arr[i - 1] + (arr[i] - arr[i - 1]) * (z - ZS[i - 1]) / (ZS[i] - ZS[i - 1]); return null; };
-  const w = at(W) ?? Math.max(2.2, 3.67 - 0.55 * (z - 13)), l = at(Ln) ?? Math.max(27, 5 * 100 / mpp);
+  const w = at(W) ?? Math.max(2.2, 3.67 - 0.55 * (z - 13)), l = at(Ln) ?? Math.max(34, 6 * 100 / mpp); // longer reach smooths the beads; width stays as it was
   heatLive = { w: w + (d ? 0.8 : 0), l, d0: 6500, boost: d ? 1.25 : 1 };
   const showHeat = opt.heat && z < HEAT_END;
   if (showHeat) { if (!map.hasLayer(heat)) heat.addTo(map); else heat.redraw(); } else heat.remove();

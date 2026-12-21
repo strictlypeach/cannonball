@@ -2,8 +2,10 @@
 /* Cannonball, part 3 of 10: Geocoding, routing and mile markers.
  * Scripts load in this order (see index.html) and share one global scope, so later files can use earlier ones. */
 // ---------- geocoding ----------
+const pickedPlaces = new Map(); // suggestions the user tapped keep their exact coordinates
 async function geocode(q) {
   q = q.trim();
+  if (pickedPlaces.has(q)) return pickedPlaces.get(q);
   const ll = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*$/);
   if (ll) return { p: [+ll[1], +ll[2]], label: q };
   if (q.toLowerCase() === 'my location') return { p: await myLocation(), label: 'My location' };
@@ -28,10 +30,26 @@ function fitPad() {
 // ---------- routing: up to 4 options, including the one with the fewest cop spots ----------
 const OSRM = 'https://router.project-osrm.org/route/v1/driving/';
 async function osrm(points, alts) {
-  const url = OSRM + points.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';') + `?overview=full&geometries=geojson${alts ? '&alternatives=3' : ''}`;
+  const url = OSRM + points.map(p => `${p[1].toFixed(5)},${p[0].toFixed(5)}`).join(';') + `?overview=full&geometries=geojson&steps=true${alts ? '&alternatives=3' : ''}`;
   const j = await (await fetch(url)).json();
   if (j.code !== 'Ok') throw new Error(j.message || j.code);
-  return j.routes.map(r => ({ coords: r.geometry.coordinates.map(c => [c[1], c[0]]), secs: r.duration, real: true }));
+  return j.routes.map(r => ({ coords: r.geometry.coordinates.map(c => [c[1], c[0]]), secs: r.duration, real: true, via: viaName(r), toll: r.legs.some(l => l.steps.some(st => st.intersections?.some(i => i.classes?.includes('toll')))) ? true : undefined }));
+}
+function viaName(r) { // "I-35 N and US-290": the two roads that carry most of the distance
+  const d = new Map();
+  for (const l of r.legs) for (const st of l.steps) { const n = (st.ref || st.name || '').split(';')[0].trim(); if (n) d.set(n, (d.get(n) || 0) + st.distance); }
+  const top = [...d].sort((a, b) => b[1] - a[1]).slice(0, 2).map(x => x[0]);
+  return top.length ? top.join(' and ') : '';
+}
+// Toll check: asks OpenStreetMap which toll roads the route touches. Best effort; if it can't answer, no toll chip is shown.
+async function tollCheck(r) {
+  if (r.toll !== undefined && r.toll !== null || r.tollTried) return; r.tollTried = true;
+  const pts = resample(r.coords, 2500).slice(0, 80).map(s => `${s.p[0].toFixed(4)},${s.p[1].toFixed(4)}`).join(',');
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000);
+  try {
+    const j = await (await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(`[out:json][timeout:20];way(around:30,${pts})["toll"="yes"]["highway"];out tags 8;`), signal: ctl.signal })).json();
+    r.toll = j.elements.length > 0; r.tollName = j.elements.map(e => e.tags.ref || e.tags.name).find(Boolean) || '';
+  } catch { r.toll = null; } finally { clearTimeout(t); }
 }
 function offsetPt(p, brg, m) { // point m meters from p on bearing brg
   const d = m / R, b = rad(brg), la = rad(p[0]), lo = rad(p[1]);
@@ -71,11 +89,22 @@ async function getOptions(points) {
   const out = [];
   for (const r of opts.sort((a, b) => a.secs - b.secs)) if (!out.some(o => similar(o, r))) out.push(r);
   const calm = out.reduce((a, b) => b.cop < a.cop ? b : a);
-  out[0].tag = 'Fastest';
-  if (calm !== out[0]) calm.tag = 'Fewest cops';
   const keep = out.slice(0, 4);
   if (!keep.includes(calm)) keep[3] = calm;
+  tagOptions(keep);
   return keep;
+}
+// Minutes-equivalent cost of a route: its time, plus a penalty per cop spot (hot ones count triple). Lowest cost is the "Best balance".
+const balanceScore = o => (o.secs || 0) / 60 + 3 * o.zones.filter(({ z }) => z.level > HOT).length + o.zones.filter(({ z }) => z.level <= HOT).length;
+function tagOptions(list) {
+  list.forEach(o => { delete o.tag; });
+  const fast = list.reduce((a, b) => (b.secs || 9e9) < (a.secs || 9e9) ? b : a), calm = list.reduce((a, b) => b.cop < a.cop ? b : a);
+  const ok = list.filter(o => !(opt.avoidToll && o.toll)), best = (ok.length ? ok : list).reduce((a, b) => balanceScore(b) < balanceScore(a) ? b : a);
+  fast.tag = 'Fastest';
+  if (calm !== fast) calm.tag = 'Fewest cops';
+  if (best !== fast && best !== calm) best.tag = 'Best balance';
+  else if (best === calm && calm !== fast) calm.tag = 'Best balance · fewest cops';
+  list.rec = best;
 }
 
 async function planRoute(ev) {
@@ -87,8 +116,10 @@ async function planRoute(ev) {
     const stops = await Promise.all([$('from').value, ...viaStops, $('to').value].map(geocode));
     const A = stops[0], B = stops[stops.length - 1];
     const options = await getOptions(stops.map(s => s.p));
-    for (const o of options) Object.assign(o, { A, B, options });
-    selectRoute(options[0], true);
+    const rec = options.rec; for (const o of options) Object.assign(o, { A, B, options }); options.rec = rec;
+    saveRecent?.(A); saveRecent?.(B);
+    selectRoute(options.rec || options[0], true);
+    options.forEach(o => tollCheck(o).then(() => { if (route?.options === options) { tagOptions(options); renderResult(); } }));
   } catch (e) { toast(e.message); } finally { btn.disabled = false; btn.classList.remove('busy'); }
 }
 function selectRoute(r, fit) {
@@ -217,12 +248,16 @@ function renderResult() {
   $('stripA').textContent = route.A.label; $('stripB').textContent = route.B.label;
   const opts = route.options || [route];
   $('options').hidden = opts.length < 2;
-  $('options').innerHTML = opts.map((o, i) => {
+  const fastest = opts.reduce((a, b) => (b.secs || 9e9) < (a.secs || 9e9) ? b : a), recO = opts.rec;
+  const hhmm = secs => new Date(Date.now() + secs * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const reco = recO && recO !== fastest && fastest.secs ? (() => { const dz = fastest.zones.length - recO.zones.length, dm = Math.round((recO.secs - fastest.secs) / 60); return dz > 0 ? `Recommended: ${dz} fewer cop spot${dz === 1 ? '' : 's'} for ${dm < 1 ? 'about the same time' : '+' + dm + ' min'}.` : ''; })() : '';
+  $('options').innerHTML = (reco ? `<p class="reco">${reco}</p>` : '') + opts.map((o, i) => {
     const m = o.secs ? Math.round(o.secs / 60) : null, tm = m == null ? '' : m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`;
-    const extra = o !== opts[0] && o.secs && opts[0].secs ? ` · +${Math.round((o.secs - opts[0].secs) / 60)} min` : '';
-    return `<button class="opt${o === route ? ' on' : ''}" data-i="${i}"><b>${tm}${extra}</b>
-      <span>${o.zones.length} cop spot${o.zones.length === 1 ? '' : 's'} · ${(o.len / M_PER_MI).toFixed(0)} mi</span>${o.tag ? `<em class="${o.tag === 'Fewest cops' ? 'calm' : ''}">${o.tag}</em>` : ''}</button>`;
-  }).join('');
+    const dm = o !== fastest && o.secs && fastest.secs ? Math.round((o.secs - fastest.secs) / 60) : 0;
+    const chips = [`${o.zones.length} cop spot${o.zones.length === 1 ? '' : 's'}`, `${(o.len / M_PER_MI).toFixed(0)} mi`, o.toll ? `<i class="toll">Toll${o.tollName ? ' ' + esc(o.tollName) : ''}</i>` : o.toll === false ? '<i class="free">No tolls</i>' : ''].filter(Boolean).join(' · ');
+    return `<button class="opt${o === route ? ' on' : ''}" data-i="${i}"><b>${tm}${dm > 0 ? `<small class="dm"> +${dm} min</small>` : ''}</b>
+      <span class="via">${o.via ? 'via ' + esc(o.via) : ''}${o.secs ? ` · arrive ${hhmm(o.secs)}` : ''}</span><span>${chips}</span>${o.tag ? `<em class="${/cops|balance/i.test(o.tag) ? 'calm' : ''}">${o.tag}</em>` : ''}</button>`;
+  }).join('') + `<label class="avoid"><input type="checkbox" id="avoidToll"${opt.avoidToll ? ' checked' : ''}> Avoid tolls</label>`;
   const top = [...route.zones].sort((a, b) => b.z.n * timeFactor(b.z.bins) - a.z.n * timeFactor(a.z.bins)).slice(0, 5);
   $('zoneList').innerHTML = top.length ? top.map((rz, k) => {
     const { z, d } = rz, tf = timeFactor(z.bins);
@@ -231,6 +266,7 @@ function renderResult() {
       <span class="mi">mile ${(d / M_PER_MI).toFixed(0)}</span></li>`;
   }).join('') : '<li><span></span><span>No recorded cop spots on this route.</span></li>';
 }
+$('options').addEventListener('change', e => { if (e.target.id === 'avoidToll') { opt.avoidToll = e.target.checked; store.set('opt', opt); tagOptions(route.options); const ok = route.options.filter(o => !(opt.avoidToll && o.toll)); if (opt.avoidToll && route.toll && ok.length) selectRoute(route.options.rec); else renderResult(); } });
 $('options').addEventListener('click', e => { const b = e.target.closest('.opt'); if (b) selectRoute(route.options[+b.dataset.i]); });
 $('zoneList').addEventListener('click', e => {
   const li = e.target.closest('li[data-id]'); if (!li) return;
