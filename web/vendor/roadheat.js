@@ -11,7 +11,7 @@
       const v = i / 255; let j = 1; while (j < ST.length - 1 && ST[j][0] < v) j++;
       const a = ST[j - 1], b = ST[j], t = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0] || 1)));
       for (let c = 0; c < 3; c++) P[i * 4 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * t;
-      P[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t) * Math.min(1, Math.max(0, (v - 0.035) / 0.1)); // the faint tail is cut, so red cores don't wear a yellow halo
+      P[i * 4 + 3] = 255 * 0.8 * (a[4] + (b[4] - a[4]) * t) * Math.min(1, Math.max(0, (v - 0.035) / 0.1)); // the faint tail is cut, so red cores don't wear a yellow halo
     } return P; };
   const PAL_D = mkPal(STOPS), PAL_L = mkPal(LIGHT);
   const NB = 12, keyOf = (la, ln) => Math.round(la * 1e5) * 4e7 + Math.round(ln * 1e5);
@@ -95,20 +95,54 @@
         if (!this._map || !this.options.look().snap) return;
         const roads = this.options.roads(); if (!roads) { if (this._retry = (this._retry || 0) + 1, this._retry < 6) this._wantSnap(); return; }
         this._retry = 0; const b = m.getBounds().pad(0.2), list = this._points(), job = this._job = {}; // snapping runs in short slices so the map never freezes
-        if (this._snaps.size > 250000) this._snaps.clear();
+        const fresh = roads !== this._roads, out = fresh ? new Map() : this._snaps; // new road set: snap into a new table and swap at the end, so the old picture stays until then
+        if (out.size > 250000) out.clear();
         let i = 0;
         const step = () => {
           if (this._job !== job || !this._map) return;
           const t0 = performance.now();
           while (i < list.length && performance.now() - t0 < 6) {
-            const p = list[i++]; if (!b.contains([p[0], p[1]])) continue; const k = keyOf(p[0], p[1]); if (this._snaps.has(k)) continue;
+            const p = list[i++]; if (!b.contains([p[0], p[1]])) continue; const k = keyOf(p[0], p[1]); if (out.has(k)) continue;
             const s = this.options.snap(roads, p[0], p[1]);
-            this._snaps.set(k, s ? { la: s.ll[0], ln: s.ll[1], b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
+            out.set(k, s ? { la: s.ll[0], ln: s.ll[1], id: s.id, s: s.s, b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
           }
-          if (i < list.length) setTimeout(step, 0); else this._queue();
+          if (i < list.length) setTimeout(step, 0); else { this._snaps = out; this._roads = roads; this._queue(); }
         };
         step();
       }, 250);
+    },
+    // On-road mode: every point is tied to a road line and a distance along it. The heat is drawn as that road's own
+    // centre line, its strength smoothed along the road only, so it follows every curve and never spills sideways. Points with no road nearby are not drawn.
+    _drawRoads(x, lk, SC, k) {
+      const m = this._map, roads = this._roads, z = m.getZoom(), cen = m.getCenter(), bb = m.getBounds().pad(0.15);
+      const mpp = 156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, z), H = Math.max(30, lk.l * mpp), step = Math.max(8, 3 * mpp); // smoothing reach along the road (metres), sample spacing
+      const per = new Map();
+      for (const p of this._points()) {
+        if (!bb.contains([p[0], p[1]])) continue;
+        const sn = this._snaps.get(keyOf(p[0], p[1])); if (!sn || sn.id == null) continue;
+        (per.get(sn.id) || per.set(sn.id, []).get(sn.id)).push([sn.s, p[2] * k]);
+      }
+      const LV = 48, paths = Array.from({ length: LV }, () => new Path2D()), pw = this._pw, ph = this._ph, g = lk.gamma || 1;
+      const proj = ll => { const q = m.latLngToContainerPoint(ll); return [(q.x + pw) * SC, (q.y + ph) * SC]; };
+      for (const [id, list] of per) {
+        const ln = roads.lines[id]; if (!ln) continue;
+        list.sort((a, b) => a[0] - b[0]);
+        const lo = Math.max(0, list[0][0] - H), hi = Math.min(ln.cum[ln.cum.length - 1], list[list.length - 1][0] + H);
+        const at = s => { let i = 1; while (i < ln.cum.length - 1 && ln.cum[i] < s) i++; const a = ln.pts[i - 1], b = ln.pts[i], L0 = ln.cum[i - 1], f = (s - L0) / ((ln.cum[i] - L0) || 1); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; };
+        const heatAt = s => { let v = 0; for (const [ps, w] of list) { const d = Math.abs(ps - s); if (d < H) v += 1.5 * w * (1 - d / H); } return v ? Math.pow(1 - Math.exp(-v), g) : 0; };
+        const stops = []; for (let s = lo; s < hi; s += step) stops.push(s); stops.push(hi);
+        for (let i = 0; i < ln.cum.length; i++) if (ln.cum[i] > lo && ln.cum[i] < hi) stops.push(ln.cum[i]); // keep every bend of the road
+        stops.sort((a, b) => a - b);
+        let prev = proj(at(stops[0])), lvPrev = -1;
+        for (let i = 1; i < stops.length; i++) {
+          const s0 = stops[i - 1], s1 = stops[i]; if (s1 - s0 < 0.5) continue;
+          const cur = proj(at(s1)), lv = Math.min(LV - 1, Math.round(heatAt((s0 + s1) / 2) * (LV - 1)));
+          if (lv > 0) { if (lv !== lvPrev) paths[lv].moveTo(prev[0], prev[1]); paths[lv].lineTo(cur[0], cur[1]); }
+          lvPrev = lv; prev = cur;
+        }
+      }
+      x.setTransform(1, 0, 0, 1, 0, 0); x.strokeStyle = '#000'; x.lineCap = 'round'; x.lineJoin = 'round'; x.lineWidth = Math.max(1.2, lk.w * SC);
+      for (let lv = 1; lv < LV; lv++) { x.globalAlpha = lv / (LV - 1); x.stroke(paths[lv]); }
     },
     _draw() {
       const m = this._map, o = this.options, c = this._c, x = this._x ||= c.getContext('2d', { willReadFrequently: true }), t_start = performance.now(); this._size();
@@ -116,6 +150,7 @@
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
       const lk = o.look(), r = lk.l * SC, wd = lk.w * SC, k = lk.k, bs = Math.max(1.2, wd * 1.1), pad = r * 1.5, snapOn = !!lk.snap;
+      if (snapOn && this._roads) this._drawRoads(x, lk, SC, k); else {
       const bins = new Map(), bb = m.getBounds().pad(0.25), s0 = bb.getSouth(), n0 = bb.getNorth(), w0 = bb.getWest(), e0 = bb.getEast();
       for (const p of this._points()) {
         if (p[0] < s0 || p[0] > n0 || p[1] < w0 || p[1] > e0) continue; // off screen: skip before the costly projection
@@ -137,7 +172,7 @@
          // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
         x.setTransform(cs, sn, -sn, cs, px, py); x.globalAlpha = a * .95; x.drawImage(cap, -cap.width / 2, -cap.height / 2); // the brush, laid along the road
-      }
+      } }
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1;
       const PAL = o.light && o.light() ? PAL_L : PAL_D, im = x.getImageData(0, 0, W, H), d = im.data;
       const lo = 0.25 * Math.max(0, 0.4 - (lk.soft ?? .35)), R = new Float32Array(256); // crisp zooms also cut the faint fringe, so dense lines don't swell into soft blobs

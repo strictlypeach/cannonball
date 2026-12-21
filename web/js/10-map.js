@@ -40,7 +40,7 @@ const heat = L.roadHeat([], {
     const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.7); // wide views average over more ground, so lean a little toward visibility
     return { w, l, k: heatLive.boost * 0.9 / (d0 * rkm * rkm), snap: z >= 5, soft: z <= 8 ? .2 : .35, gamma: z >= 11 ? 1 : z <= 8 ? 0.72 : 0.72 + 0.28 * (z - 8) / 3 }; // wide views lift quiet roads so every road reads as one unbroken line
   },
-  roads: () => roadIndex(), snap: (roads, la, ln) => { const s = snapToRoad(roads, la, ln, Math.min(700, Math.max(260, 3 * 156543 * Math.cos(la * Math.PI / 180) / Math.pow(2, map.getZoom())))); if (!s) return null; const l = roads.lines[s.id], a = l.pts[s.seg], b = l.pts[s.seg + 1]; return { ll: s.ll, de: (b[1] - a[1]) * Math.cos(la * Math.PI / 180), dn: b[0] - a[0] }; } });
+  roads: () => roadIndex(), snap: (roads, la, ln) => { const s = snapToRoad(roads, la, ln, Math.min(700, Math.max(260, 3 * 156543 * Math.cos(la * Math.PI / 180) / Math.pow(2, map.getZoom())))); if (!s) return null; const l = roads.lines[s.id], a = l.pts[s.seg], b = l.pts[s.seg + 1]; return { ll: s.ll, id: s.id, s: s.s, de: (b[1] - a[1]) * Math.cos(la * Math.PI / 180), dn: b[0] - a[0] }; } });
 const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
 const zoneLayer = L.layerGroup(), routeLayer = L.layerGroup().addTo(map), dropLayer = L.layerGroup(), mineLayer = L.layerGroup();
 let pinA = null, pinB = null, meMarker = null;
