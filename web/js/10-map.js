@@ -112,16 +112,64 @@ const zoomPct = () => Math.min(1, Math.max(0, (map.getZoom() - 5) / 16));
 // One smooth curve for every setting, so a single zoom step never changes the look much:
 //   radius/blur shrink as data gets more precise; the saturation ceiling falls ~2.5x per zoom step
 //   (a blob covers 4x less ground each step); fine street-level data takes over smoothly at zoom 12.
+const DOT_ZOOM = 16;
 const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom(), t = zoomPct();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), // metres per pixel
     r = Math.min(60, Math.max(lerp(26, 9, (z - 6) / 8), 55 / mpp)) + (d ? 2 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
     ceil = Math.max(0.5, z <= 12 ? Math.max(2.2, 416 * Math.pow(0.4, Math.max(0, z - 6))) : 2.2 * Math.pow(0.7, z - 12));
-  const showHeat = opt.heat && t < 0.75, opts = { radius: r, blur: r * 0.8, minOpacity: d ? 0.12 : 0.03, max: ceil, maxZoom: z };
+  const showHeat = opt.heat && z < DOT_ZOOM, opts = { radius: r, blur: r * 0.8, minOpacity: d ? 0.12 : 0.03, max: ceil, maxZoom: z };
   if (showHeat) { if (!map.hasLayer(heat)) { L.setOptions(heat, opts); heat.addTo(map); } else heat.setOptions(opts); } else heat.remove();
-  if (opt.zones && t >= 0.75) zoneLayer.addTo(map); else zoneLayer.remove();
+  zoneLayer.remove(); // the big 1 km circles were the grid; close in, dots on the road itself take over (below)
+  scheduleDots();
 }
+// ---------- close-up dots (zoom 16+): small circles sitting on the road itself, so no grid ever shows ----------
+const dotLayer = L.layerGroup();
+let dotTimer = 0;
+function roadIndex() { // the road lines the base map is drawing right now, cut into short pieces and bucketed on a grid
+  if (!gl || !gl.isStyleLoaded()) return null;
+  const ids = gl.getStyle().layers.filter(l => l['source-layer'] === 'transportation' && l.type === 'line').map(l => l.id);
+  if (!ids.length) return null;
+  const B = 0.001, idx = new Map(), skip = /^(path|track|rail|transit|ferry|pier)$/;
+  const add = (a, b) => { const n = Math.max(1, Math.ceil(Math.max(Math.abs(a[1] - b[1]), Math.abs(a[0] - b[0])) / B));
+    for (let i = 0; i < n; i++) { const p = [a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n], q = [a[0] + (b[0] - a[0]) * (i + 1) / n, a[1] + (b[1] - a[1]) * (i + 1) / n];
+      const k = Math.floor(p[0] / B) + ':' + Math.floor(p[1] / B); (idx.get(k) || idx.set(k, []).get(k)).push([p, q]); } };
+  for (const f of gl.queryRenderedFeatures({ layers: ids })) {
+    if (skip.test(f.properties?.class || '')) continue;
+    const g = f.geometry, lines = g.type === 'LineString' ? [g.coordinates] : g.type === 'MultiLineString' ? g.coordinates : [];
+    for (const ln of lines) for (let i = 1; i < ln.length; i++) add([ln[i - 1][1], ln[i - 1][0]], [ln[i][1], ln[i][0]]);
+  }
+  return idx;
+}
+function snapToRoad(idx, lat, lng) { // nearest point on a drawn road within ~150 m, else null (a dot with no road nearby isn't shown)
+  const B = 0.001, ky = 111320, kx = 111320 * Math.cos(lat * Math.PI / 180), by = Math.floor(lat / B), bx = Math.floor(lng / B);
+  let best = null, bd = 150 * 150;
+  for (let y = by - 2; y <= by + 2; y++) for (let x = bx - 2; x <= bx + 2; x++) for (const [p, q] of idx.get(y + ':' + x) || []) {
+    const ax = (p[1] - lng) * kx, ay = (p[0] - lat) * ky, dx = (q[1] - p[1]) * kx, dy = (q[0] - p[0]) * ky, L2 = dx * dx + dy * dy;
+    const t = L2 ? Math.min(1, Math.max(0, -(ax * dx + ay * dy) / L2)) : 0, ex = ax + t * dx, ey = ay + t * dy, d = ex * ex + ey * ey;
+    if (d < bd) { bd = d; best = [lat + ey / ky, lng + ex / kx]; }
+  }
+  return best;
+}
+function drawDots() {
+  dotLayer.clearLayers();
+  const z = map.getZoom();
+  if (!opt.zones || z < DOT_ZOOM || !fine.idx || !fine.grid.m.size) { dotLayer.remove(); return; }
+  if (!map.hasLayer(dotLayer)) dotLayer.addTo(map);
+  const c = map.getCenter(), vb = map.getBounds().pad(0.05), rad = c.distanceTo(vb.getNorthEast());
+  const mpp = 156543 * Math.cos(c.lat * Math.PI / 180) / Math.pow(2, z), r = Math.min(26, Math.max(4, 10 / mpp)); // ~10 m wide, never bigger than 26 px
+  const roads = roadIndex();
+  for (const cell of fine.grid.near(c.lat, c.lng, rad)) {
+    const lvl = Math.min(1, Math.sqrt(cell.n / fine.idx.max) * 1.15), ll = roads ? snapToRoad(roads, cell.lat, cell.lng) : [cell.lat, cell.lng];
+    if (!ll || !vb.contains(ll)) continue;
+    L.circleMarker(ll, { radius: r, stroke: false, fillColor: levelColor(lvl), fillOpacity: 0.4 + 0.45 * lvl })
+      .on('click', e => L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record within about 100 m`).openOn(map))
+      .addTo(dotLayer);
+  }
+}
+function scheduleDots() { clearTimeout(dotTimer); dotTimer = setTimeout(() => { if (gl) gl.once('idle', drawDots); drawDots(); }, 250); }
+map.on('moveend zoomend', scheduleDots);
 function styleZones() { // circles only show in the last quarter of zoom, so they can be fully clear
   const d = document.body.classList.contains('driving');
   zoneLayer.eachLayer(c => c.setStyle({ weight: 2, opacity: 0.9, fillOpacity: d ? 0.3 : 0.22 }));
@@ -161,12 +209,12 @@ async function loadFine() { // what's on screen (browse), or the corridor / circ
     if (route) keys = resample(route.coords, 8000).flatMap(s => tilesBox(s.p[0] - .08, s.p[1] - .08, s.p[0] + .08, s.p[1] + .08));
     else if (document.body.classList.contains('driving') && lastHere) keys = tilesBox(lastHere[0] - .2, lastHere[1] - .2, lastHere[0] + .2, lastHere[1] + .2);
     else { const b = map.getBounds().pad(0.2); keys = tilesBox(b.getSouth(), b.getWest(), b.getNorth(), b.getEast()); }
-    if (await needTiles(keys)) { if (route) { route.corr = null; heatCorridor(); } heatAt = null; refreshHeat(); }
+    if (await needTiles(keys)) { if (route) { route.corr = null; heatCorridor(); } heatAt = null; refreshHeat(); scheduleDots(); }
   } catch (e) { console.warn('fine data unavailable', e); }
   fineBusy = false;
 }
 map.on('moveend zoomend', loadFine);
-map.on('zoomend', () => { if (cells.length) { heatAt = null; refreshHeat(); } }); // swap coarse <-> fine as you cross the line
+map.on('zoomend', () => { if (cells.length) { heatAt = null; refreshHeat(); scheduleDots(); } }); // swap coarse <-> fine as you cross the line
 function refreshHeat() { route ? heatCorridor() : document.body.classList.contains('driving') && lastHere ? heatAround(lastHere) : heatAll(); }
 // ---------- heat: whole state when exploring, a fading corridor once a route is picked, a fading circle around you while driving
 const heatW = c => Math.min(1, Math.pow(c.n / maxStops, map.getZoom() < 10 ? 0.7 : 0.5) * 1.15); // far out, a steeper curve so quiet roads stay quiet and busy ones stand out
