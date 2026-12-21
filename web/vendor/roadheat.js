@@ -31,12 +31,13 @@
     onRemove(m) { m.getContainer().removeChild(this._c); m.off('move rotate zoom resize', this._queue, this); m.off('moveend', this._wantSnap, this); this._map = null; },
     _queue() { if (this._map && !this._f) this._f = requestAnimationFrame(() => { this._f = 0; if (this._map) this._draw(); }); },
     _size() { const s = this._map.getSize(), SC = this._sc = Math.max(0.5, Math.min(1, Math.sqrt(700000 / (s.x * s.y)))), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
-    _sprite(r) { // soft round blob in black; alpha is all that matters
-      const k = Math.max(1, Math.round(r)); let s = this._sprites.get(k); if (s) return s; if (this._sprites.size > 8) this._sprites.clear(); // few sizes cached: no memory growth while zooming
+    _sprite(r, so = .35) { // soft round blob in black; alpha is all that matters
+      so = Math.round(so * 10) / 10; const k = Math.max(1, Math.round(r)), ck = k + '|' + so; let s = this._sprites.get(ck); if (s) return s; if (this._sprites.size > 24) this._sprites.clear(); // few sizes cached: no memory growth while zooming
       s = document.createElement('canvas'); s.width = s.height = Math.ceil(k * 2) + 2;
       const x = s.getContext('2d'), g = x.createRadialGradient(s.width / 2, s.width / 2, 0, s.width / 2, s.width / 2, k);
-      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(.55, 'rgba(0,0,0,.88)'); g.addColorStop(.85, 'rgba(0,0,0,.22)'); g.addColorStop(1, 'rgba(0,0,0,0)');
-      x.fillStyle = g; x.fillRect(0, 0, s.width, s.width); this._sprites.set(k, s); return s;
+      const u = (a, b) => a + (b - a) * so; // softness 0 = hard-edged line, 1 = misty glow
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(u(.85, .4), 'rgba(0,0,0,' + u(.9, .7) + ')'); g.addColorStop(u(.97, .72), 'rgba(0,0,0,' + u(.25, .16) + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      x.fillStyle = g; x.fillRect(0, 0, s.width, s.width); this._sprites.set(ck, s); return s;
     },
     _points() { // zoomed out, merge neighbouring points once and reuse: 100k cells never need 100k projections per frame
       const z = this._map.getZoom(), bd = 3 / (256 * Math.pow(2, z) / 360);
@@ -76,7 +77,7 @@
         const key = (Math.floor(q.x / bs) * 4096 + Math.floor(q.y / bs)) * 16 + b, w = p[2] * k, e = bins.get(key);
         if (e) { e.w += w; e.x += q.x * w; e.y += q.y * w; } else bins.set(key, { w, x: q.x * w, y: q.y * w, b });
       }
-      const sp = this._sprite(r), S = sp.width, ang = [], cen = m.getCenter();
+      const sp = this._sprite(r, lk.soft), S = sp.width, ang = [], cen = m.getCenter();
       for (let i = 0; i < NB; i++) { // screen angle of each road direction (follows map rotation)
         const f = (i + .5) * Math.PI / NB, d = 0.001, p0 = m.latLngToContainerPoint(cen), p1 = m.latLngToContainerPoint([cen.lat + Math.sin(f) * d, cen.lng + Math.cos(f) * d / Math.cos(cen.lat * Math.PI / 180)]);
         ang.push(Math.atan2(p1.y - p0.y, p1.x - p0.x));
@@ -92,7 +93,9 @@
       }
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1;
       const PAL = o.light && o.light() ? PAL_L : PAL_D, im = x.getImageData(0, 0, W, H), d = im.data;
-      for (let i = 3; i < d.length; i += 4) { const v = d[i]; if (v) { const j = v * 4; d[i - 3] = PAL[j]; d[i - 2] = PAL[j + 1]; d[i - 1] = PAL[j + 2]; d[i] = PAL[j + 3]; } }
+      const lo = 0.25 * Math.max(0, 0.4 - (lk.soft ?? .35)), R = new Float32Array(256); // crisp zooms also cut the faint fringe, so dense lines don't swell into soft blobs
+      for (let i = 0; i < 256; i++) R[i] = lo ? Math.min(1, Math.max(0, (i / 255 - lo) / 0.06)) : 1;
+      for (let i = 3; i < d.length; i += 4) { const v = d[i]; if (v) { const j = v * 4; d[i - 3] = PAL[j]; d[i - 2] = PAL[j + 1]; d[i - 1] = PAL[j + 2]; d[i] = PAL[j + 3] * R[v]; } }
       x.putImageData(im, 0, 0);
     }
   });

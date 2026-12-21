@@ -30,6 +30,7 @@ try {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
 const heatFade = z => z <= 12 ? 1 : z <= 14 ? 1 - 0.65 * (z - 12) / 2 : Math.max(0.05, 0.35 - 0.25 * (z - 14) / 2); // one steady glow to zoom 12, then it recedes so the dots/strips lead
+const SOFT = [.05, .05, .2, 1, .7, .5, .35, .35, .35, .35]; // edge softness per zoom (5..14): crispest zoomed out, blurriest at 8, then tightening as you zoom in
 let heatLive = { r: 20, d0: 6500, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
 const heat = L.roadHeat([], {
   light: () => !dark,
@@ -37,7 +38,7 @@ const heat = L.roadHeat([], {
   look() { // physical scale: stops per km², so the same crowding gets the same colour at every zoom
     const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), r = heatLive.r, rkm = r * mpp / 1000;
     const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.7); // wide views average over more ground, so lean a little toward visibility
-    return { r, k: heatLive.boost * 0.9 / (d0 * rkm * rkm), rho: heatLive.rho, gamma: z >= 11 ? 1 : z <= 8 ? 0.8 : 0.8 + 0.2 * (z - 8) / 3 }; // wide views lift quiet roads so every road reads as one unbroken line
+    return { r, k: heatLive.boost * 0.9 / (d0 * rkm * rkm), rho: heatLive.rho, soft: SOFT[Math.min(14, Math.max(5, Math.round(z))) - 5], gamma: z >= 11 ? 1 : z <= 8 ? 0.8 : 0.8 + 0.2 * (z - 8) / 3 }; // wide views lift quiet roads so every road reads as one unbroken line
   },
   roads: () => roadIndex(), snap: (roads, la, ln) => { const s = snapToRoad(roads, la, ln, Math.min(700, Math.max(260, 3 * 156543 * Math.cos(la * Math.PI / 180) / Math.pow(2, map.getZoom())))); if (!s) return null; const l = roads.lines[s.id], a = l.pts[s.seg], b = l.pts[s.seg + 1]; return { ll: s.ll, de: (b[1] - a[1]) * Math.cos(la * Math.PI / 180), dn: b[0] - a[0] }; } });
 const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
