@@ -14,7 +14,7 @@
       P[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t) * Math.min(1, Math.max(0, (v - 0.035) / 0.1)); // the faint tail is cut, so red cores don't wear a yellow halo
     } return P; };
   const PAL_D = mkPal(STOPS), PAL_L = mkPal(LIGHT);
-  const SC = 0.5, NB = 12, keyOf = (la, ln) => Math.round(la * 1e5) * 4e7 + Math.round(ln * 1e5);
+  const NB = 12, keyOf = (la, ln) => Math.round(la * 1e5) * 4e7 + Math.round(ln * 1e5);
   L.RoadHeat = L.Layer.extend({
     initialize(pts, o) { this._pts = pts || []; this._snaps = new Map(); this._sprites = new Map(); L.setOptions(this, o); },
     setLatLngs(p) { this._pts = p; this._lod = {}; this._queue(); this._wantSnap(); return this; },
@@ -30,7 +30,7 @@
     },
     onRemove(m) { m.getContainer().removeChild(this._c); m.off('move rotate zoom resize', this._queue, this); m.off('moveend', this._wantSnap, this); this._map = null; },
     _queue() { if (this._map && !this._f) this._f = requestAnimationFrame(() => { this._f = 0; if (this._map) this._draw(); }); },
-    _size() { const s = this._map.getSize(), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
+    _size() { const s = this._map.getSize(), SC = this._sc = Math.max(0.5, Math.min(1, Math.sqrt(700000 / (s.x * s.y)))), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
     _sprite(r) { // soft round blob in black; alpha is all that matters
       const k = Math.max(1, Math.round(r)); let s = this._sprites.get(k); if (s) return s; if (this._sprites.size > 8) this._sprites.clear(); // few sizes cached: no memory growth while zooming
       s = document.createElement('canvas'); s.width = s.height = Math.ceil(k * 2) + 2;
@@ -63,7 +63,7 @@
     },
     _draw() {
       const m = this._map, o = this.options, c = this._c, x = c.getContext('2d'); this._size();
-      const W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
+      const SC = this._sc, W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
       const lk = o.look(), r = lk.r * SC, k = lk.k, rho = lk.rho || 1, bs = Math.max(3, r / 3), pad = r * 1.5, snapOn = rho > 1.05;
@@ -84,7 +84,7 @@
       const zz = m.getZoom(); c.style.filter = 'blur(' + (zz > 13 ? 2.2 : 1.2) + 'px)';
       const cellPx = SC * 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = Math.max(1 / Math.sqrt(rho), 1.5 / r); // along-road reach at least ~2.6 cells, so strips run unbroken
       for (const e of bins.values()) {
-        const px = e.x / e.w, py = e.y / e.w, a = 1 - Math.exp(-e.w); if (a < 0.008) continue; // too faint to see: don't pay to draw it
+        const px = e.x / e.w, py = e.y / e.w, a = Math.pow(1 - Math.exp(-e.w), lk.gamma || 1); if (a < 0.008) continue; // too faint to see: don't pay to draw it
         if (e.b === NB) { x.setTransform(1, 0, 0, 1, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
          // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
