@@ -30,8 +30,9 @@ try {
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
 }
 const heatFade = z => z <= 12 ? 1 : z <= 14 ? 1 - 0.65 * (z - 12) / 2 : Math.max(0.05, 0.35 - 0.25 * (z - 14) / 2); // one steady glow to zoom 12, then it recedes so the dots/strips lead
-let heatLive = { r: 20, d0: 4000, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
+let heatLive = { r: 20, d0: 6500, rho: 1, boost: 1 }; // set by heatLook(); the layer reads it fresh on every draw
 const heat = L.roadHeat([], {
+  light: () => !dark,
   opacity: () => (opt.heatOp ?? 1) * heatFade(map.getZoom()), // the driver's intensity slider (filter menu)
   look() { // physical scale: stops per km², so the same crowding gets the same colour at every zoom
     const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), r = heatLive.r, rkm = r * mpp / 1000;
@@ -60,6 +61,22 @@ function timeFactor(bins) {
   const s = bins.reduce((a, b) => a + b, 0);
   return s ? Math.max(0.3, Math.min(2.5, bins[hourBin()] / (s / 6))) : 1;
 }
+// "Right now" lift: how much busier this place is at today's weekday and 4-hour slot than its own average (1 = usual). Fine cells borrow their 1 km parent's pattern.
+const nowSlot = () => new Date().getDay() * 8 + hourBin();
+function liftOf(c) {
+  const sl = nowSlot(); if (c._ls === sl) return c._l;
+  let l = 1;
+  if (c.bins && c.dow) { const t = c.dow.reduce((a, b) => a + b, 0) || 1; l = timeFactor(c.bins) * Math.max(0.4, Math.min(2.5, c.dow[new Date().getDay()] / (t / 7))); }
+  c._ls = sl; return c._l = Math.max(0.35, Math.min(3, l));
+}
+function nowLift(c) {
+  if (!opt.time) return 1;
+  if (!c.fine) return liftOf(c);
+  if (c._p === undefined) c._p = cellGrid.near(c.lat, c.lng, 800)[0] || null;
+  return c._p ? liftOf(c._p) : 1;
+}
+const lw = c => Math.pow(nowLift(c), 1); // heat weight: busy-now places glow more, quiet-now places less
+const PEAK = 1.5; // lift at which a spot counts as a peak window right now
 function nearestPlace(lat, lng) {
   let best = null, bd = Infinity;
   for (const [name, p] of Object.entries(PLACES)) { const d = dist([lat, lng], p); if (d < bd) { bd = d; best = name; } }
@@ -138,8 +155,8 @@ const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
-  heatLive = { r: Math.min(60, Math.max(lerp(26, 9, (z - 6) / 8), 55 / mpp)) + (d ? 2 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
-    d0: 4000, rho: z <= 12 ? 1 + 2.4 * Math.min(1, Math.max(0, (z - 9) / 3)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
+  heatLive = { r: Math.min(60, Math.max(lerp(19, 7, (z - 6) / 8), 42 / mpp)) + (d ? 2 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
+    d0: 6500, rho: z <= 12 ? 1 + 2.4 * Math.min(1, Math.max(0, (z - 9) / 3)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
     boost: d ? 1.25 : 1 };
   const showHeat = opt.heat && z < HEAT_END;
   if (showHeat) { if (!map.hasLayer(heat)) heat.addTo(map); else heat.redraw(); } else heat.remove();
@@ -149,7 +166,13 @@ function heatLook() {
 // ---------- close-up dots + strips (zoom 16+): small circles on the road itself, joined along the road into "zones" ----------
 const dotLayer = L.layerGroup(), STRIP_GAP = 260; // dots closer than this along the same road are joined into one strip
 let dotTimer = 0;
-function roadIndex() { // the road lines the base map is drawing right now, as short pieces bucketed on a grid, plus whole lines for strips
+let roadMemo = null;
+function roadIndex() { // memoised for a few seconds: panning no longer rebuilds it on every pause
+  const b = gl && map.getBounds(), key = b ? [map.getZoom(), b.getSouth().toFixed(3), b.getWest().toFixed(3)].join() : '';
+  if (roadMemo && roadMemo.k === key && Date.now() - roadMemo.t < 5000) return roadMemo.v;
+  const v = buildRoads(); if (v) roadMemo = { k: key, t: Date.now(), v }; return v;
+}
+function buildRoads() { // the road lines the base map is drawing right now, as short pieces bucketed on a grid, plus whole lines for strips
   if (!gl || !gl.isStyleLoaded()) return null;
   const ids = gl.getStyle().layers.filter(l => l['source-layer'] === 'transportation' && l.type === 'line').map(l => l.id);
   if (!ids.length) return null;
@@ -198,7 +221,7 @@ function drawDots() {
     const w = fineW(cell); if (!w) continue;
     const sn = roads ? snapToRoad(roads, cell.lat, cell.lng) : null;
     if (!sn || !vb.contains(sn.ll)) continue;
-    dots.push({ cell, lvl: w, ...sn });
+    const lf = nowLift(cell); dots.push({ cell, lvl: Math.min(1, w * Math.pow(lf, 0.6)), lift: lf, ...sn });
   }
   // strips first (underneath): consecutive dots on the same road, close together, are one monitored stretch
   const byRoad = new Map();
@@ -208,14 +231,14 @@ function drawDots() {
     for (let i = 1; i < list.length; i++) {
       const p = list[i - 1], q = list[i];
       if (q.s - p.s > STRIP_GAP) continue;
-      L.polyline(pathBetween(roads, p, q), { color: levelColor((p.lvl + q.lvl) / 2), weight: r * 1.5, opacity: 0.42 * (opt.heatOp ?? 1), lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(dotLayer);
+      L.polyline(pathBetween(roads, p, q), { color: levelColor((p.lvl + q.lvl) / 2), weight: r * ((p.lift + q.lift) / 2 >= PEAK ? 1.9 : 1.5), opacity: ((p.lift + q.lift) / 2 >= PEAK ? 0.62 : 0.42) * (opt.heatOp ?? 1), lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(dotLayer);
     }
   }
   for (const d of dots) {
     const cell = d.cell;
-    L.circleMarker(d.ll, { radius: r, stroke: false, fillColor: levelColor(d.lvl), fillOpacity: (0.4 + 0.45 * d.lvl) * (opt.heatOp ?? 1) })
+    L.circleMarker(d.ll, { radius: d.lift >= PEAK ? r * 1.25 : r, stroke: false, fillColor: levelColor(d.lvl), fillOpacity: Math.min(1, (0.4 + 0.45 * d.lvl) * (d.lift >= PEAK ? 1.2 : 1)) * (opt.heatOp ?? 1) })
       .on('click', e => { const area = cellGrid.near(cell.lat, cell.lng, 1000)[0], pat = area ? pattern(area) : '';
-        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here<br><small>speeding ${cell.k[0]} · equipment ${cell.k[1]} · paperwork ${cell.k[2]} · other ${cell.k[3]}</small>${area ? `<br>area: ${area.spd}% speeding${area.cit != null ? ', ' + area.cit + '% ticketed' : ''}` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
+        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here<br><small>speeding ${cell.k[0]} · equipment ${cell.k[1]} · paperwork ${cell.k[2]} · other ${cell.k[3]}</small>${area ? `${d.lift >= PEAK ? '<br><b>Peak window right now</b> (' + d.lift.toFixed(1) + 'x its usual for this day and hour)' : ''}<br>area: ${area.spd}% speeding${area.cit != null ? ', ' + area.cit + '% ticketed' : ''}` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
       .addTo(dotLayer);
   }
 }
@@ -249,7 +272,7 @@ async function needTiles(keys) { // resolves true if anything new arrived
 }
 const tilesBox = (s, w, n, e) => { const k = []; for (let y = Math.floor(s); y <= Math.floor(n); y++) for (let x = Math.floor(w); x <= Math.floor(e); x++) k.push(`${y}_${x}`); return k; };
 const fineW = c => { const v = catFilter === 'all' ? c.n : c.k[catIdx[catFilter]]; return v ? Math.min(1, Math.sqrt(v / (fine.idx.max[catFilter] || 1)) * 1.15) : 0; };
-const cw = c => c.fine ? (catFilter === 'all' ? c.n : c.k[catIdx[catFilter]] || 0) : cnt(c); // stops in the cell: the heat layer turns them into stops per km²
+const cw = c => (c.fine ? (catFilter === 'all' ? c.n : c.k[catIdx[catFilter]] || 0) : cnt(c)) * lw(c); // stops in the cell: the heat layer turns them into stops per km²
 let fineBusy = false, lastHere = null;
 async function loadFine() { // what's on screen (browse), or the corridor / circle around you
   if (fineBusy || map.getZoom() < FINE_ZOOM && !route && !document.body.classList.contains('driving')) return;
@@ -270,7 +293,7 @@ function refreshHeat() { route ? heatCorridor() : document.body.classList.contai
 const fade = (d, a, b) => d <= a ? 1 : d >= b ? 0 : (1 - (d - a) / (b - a)) ** 2;
 function heatAll() {
   const z = map.getZoom() >= FINE_ZOOM, b = map.getBounds().pad(0.3);
-  const pts = (z ? coarseLeft(cells) : cells).filter(c => cnt(c) > 0).map(c => [c.lat, c.lng, cnt(c)]);
+  const pts = (z ? coarseLeft(cells) : cells).filter(c => cnt(c) > 0).map(c => [c.lat, c.lng, cw(c)]);
   if (z && fine.grid.m.size) for (const c of fine.grid.near(map.getCenter().lat, map.getCenter().lng, map.getCenter().distanceTo(b.getNorthEast()))) { const w = cw(c); if (w) pts.push([c.lat, c.lng, w]); }
   heat.setLatLngs(pts);
 }
@@ -330,3 +353,14 @@ async function loadData() {
 // zoom readout (right edge): exact level + where it sits on our 0-100% scale (zoom 5 = 0%, zoom 21 = 100%), for tuning each level
 function showZoom() { const el = document.getElementById('zoomRead'); if (el) el.textContent = `z${map.getZoom().toFixed(1)} · ${Math.round(zoomPct() * 100)}%`; }
 map.on('zoom zoomend', showZoom); setTimeout(showZoom, 0);
+
+// ---------- 'right now' pill: names the day/hour windows where the record shows the most stops, and refreshes the glow when the slot changes ----------
+const nowPill = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'nowPill', hidden: true }));
+let lastSlot = nowSlot();
+function showNow() {
+  const d = new Date().getDay(), h = new Date().getHours(), wk = d >= 1 && d <= 5;
+  const t = !opt.time ? '' : (d === 5 || d === 6) && h >= 17 ? `Peak window: ${DAYS[d]} night` : wk && (h >= 7 && h < 9 || h >= 16 && h < 18) ? 'Commute window' : wk && h >= 9 && h < 16 ? 'Weekday daytime' : '';
+  nowPill.hidden = !t || !document.body.classList.contains('browse') && !document.body.classList.contains('driving'); nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
+}
+setInterval(() => { const sl = nowSlot(); if (sl !== lastSlot) { lastSlot = sl; heatAt = null; refreshHeat(); scheduleDots(); } showNow(); }, 60000);
+setTimeout(showNow, 1500);

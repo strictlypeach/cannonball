@@ -4,14 +4,17 @@
 (function () {
   const STOPS = [[0, 255, 240, 160, 0], [.03, 255, 240, 160, .15], [.1, 255, 236, 140, .55], [.2, 255, 176, 46, .72], [.4, 232, 89, 12, .82],
     [.62, 224, 49, 49, .88], [.82, 142, 10, 10, .93], [.95, 106, 27, 154, .95], [1, 106, 27, 154, .96]];
-  const PAL = new Uint8ClampedArray(256 * 4);
-  for (let i = 0; i < 256; i++) {
-    const v = i / 255; let j = 1; while (j < STOPS.length - 1 && STOPS[j][0] < v) j++;
-    const a = STOPS[j - 1], b = STOPS[j], t = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0] || 1)));
-    for (let c = 0; c < 3; c++) PAL[i * 4 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * t;
-    PAL[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t);
-  }
-  const NB = 12, keyOf = (la, ln) => la.toFixed(5) + ',' + ln.toFixed(5);
+  const LIGHT = [[0, 255, 190, 70, 0], [.03, 255, 190, 70, .25], [.1, 255, 170, 50, .6], [.2, 247, 130, 30, .75], [.4, 224, 80, 10, .85],
+    [.62, 205, 40, 40, .9], [.82, 140, 10, 20, .94], [.95, 100, 25, 150, .96], [1, 100, 25, 150, .97]]; // darker, more saturated: yellow vanishes on a pale map
+  const mkPal = ST => { const P = new Uint8ClampedArray(256 * 4);
+    for (let i = 0; i < 256; i++) {
+      const v = i / 255; let j = 1; while (j < ST.length - 1 && ST[j][0] < v) j++;
+      const a = ST[j - 1], b = ST[j], t = Math.min(1, Math.max(0, (v - a[0]) / (b[0] - a[0] || 1)));
+      for (let c = 0; c < 3; c++) P[i * 4 + c] = a[c + 1] + (b[c + 1] - a[c + 1]) * t;
+      P[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t);
+    } return P; };
+  const PAL_D = mkPal(STOPS), PAL_L = mkPal(LIGHT);
+  const SC = 0.5, NB = 12, keyOf = (la, ln) => la.toFixed(5) + ',' + ln.toFixed(5);
   L.RoadHeat = L.Layer.extend({
     initialize(pts, o) { this._pts = pts || []; this._snaps = new Map(); this._sprites = new Map(); L.setOptions(this, o); },
     setLatLngs(p) { this._pts = p; this._queue(); this._wantSnap(); return this; },
@@ -21,18 +24,18 @@
     onAdd(m) {
       this._map = m;
       const c = this._c = L.DomUtil.create('canvas', 'leaflet-heatmap-layer leaflet-layer');
-      c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399;filter:blur(1.2px)';
+      c.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:399'; // drawn at half resolution: 4x less work, and the upscale is the soft edge
       L.DomUtil.addClass(c, 'leaflet-zoom-hide'); m.getContainer().appendChild(c);
       m.on('move rotate zoom resize', this._queue, this); m.on('moveend', this._wantSnap, this); this._size(); this._wantSnap();
     },
     onRemove(m) { m.getContainer().removeChild(this._c); m.off('move rotate zoom resize', this._queue, this); m.off('moveend', this._wantSnap, this); this._map = null; },
     _queue() { if (this._map && !this._f) this._f = requestAnimationFrame(() => { this._f = 0; if (this._map) this._draw(); }); },
-    _size() { const s = this._map.getSize(); if (this._c.width !== s.x) this._c.width = s.x; if (this._c.height !== s.y) this._c.height = s.y; },
+    _size() { const s = this._map.getSize(), w = Math.round(s.x * SC), h = Math.round(s.y * SC); if (this._c.width !== w) this._c.width = w; if (this._c.height !== h) this._c.height = h; this._c.style.width = s.x + 'px'; this._c.style.height = s.y + 'px'; },
     _sprite(r) { // soft round blob in black; alpha is all that matters
-      const k = Math.round(r * 2) / 2; let s = this._sprites.get(k); if (s) return s;
+      const k = Math.max(1, Math.round(r)); let s = this._sprites.get(k); if (s) return s; if (this._sprites.size > 8) this._sprites.clear(); // few sizes cached: no memory growth while zooming
       s = document.createElement('canvas'); s.width = s.height = Math.ceil(k * 2) + 2;
       const x = s.getContext('2d'), g = x.createRadialGradient(s.width / 2, s.width / 2, 0, s.width / 2, s.width / 2, k);
-      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(.35, 'rgba(0,0,0,.62)'); g.addColorStop(.7, 'rgba(0,0,0,.16)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(.45, 'rgba(0,0,0,.68)'); g.addColorStop(.78, 'rgba(0,0,0,.14)'); g.addColorStop(1, 'rgba(0,0,0,0)');
       x.fillStyle = g; x.fillRect(0, 0, s.width, s.width); this._sprites.set(k, s); return s;
     },
     _wantSnap() { // after the map settles, pull points on screen onto the roads it is drawing
@@ -52,15 +55,15 @@
     },
     _draw() {
       const m = this._map, o = this.options, c = this._c, x = c.getContext('2d'); this._size();
-      const W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H);
+      const W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
-      const lk = o.look(), r = lk.r, k = lk.k, rho = lk.rho || 1, bs = Math.max(2, r / 6), pad = r * 1.5, snapOn = rho > 1.05;
+      const lk = o.look(), r = lk.r * SC, k = lk.k, rho = lk.rho || 1, bs = Math.max(2, r / 6), pad = r * 1.5, snapOn = rho > 1.05;
       const bins = new Map();
       for (const p of this._pts) {
         let la = p[0], ln = p[1], b = NB;
         if (snapOn) { const s = this._snaps.get(keyOf(la, ln)); if (s) { la = s.la; ln = s.ln; b = s.b; } }
-        const q = m.latLngToContainerPoint([la, ln]); if (q.x < -pad || q.y < -pad || q.x > W + pad || q.y > H + pad) continue;
+        const q0 = m.latLngToContainerPoint([la, ln]), q = { x: q0.x * SC, y: q0.y * SC }; if (q.x < -pad || q.y < -pad || q.x > W + pad || q.y > H + pad) continue;
         const key = (Math.floor(q.x / bs) * 4096 + Math.floor(q.y / bs)) * 16 + b, w = p[2] * k, e = bins.get(key);
         if (e) { e.w += w; e.x += q.x * w; e.y += q.y * w; } else bins.set(key, { w, x: q.x * w, y: q.y * w, b });
       }
@@ -70,7 +73,7 @@
         ang.push(Math.atan2(p1.y - p0.y, p1.x - p0.x));
       }
       const zz = m.getZoom(); c.style.filter = 'blur(' + (zz > 13 ? 2.2 : 1.2) + 'px)';
-      const cellPx = 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = 1 / Math.sqrt(rho); // along-road reach at least ~2.6 cells, so strips run unbroken
+      const cellPx = SC * 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = 1 / Math.sqrt(rho); // along-road reach at least ~2.6 cells, so strips run unbroken
       for (const e of bins.values()) {
         const px = e.x / e.w, py = e.y / e.w, a = 1 - Math.exp(-e.w);
         if (e.b === NB) { x.setTransform(1, 0, 0, 1, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
@@ -79,7 +82,7 @@
         x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .85 / Math.max(1, sx / Math.sqrt(rho)); x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
       }
       x.setTransform(1, 0, 0, 1, 0, 0); x.globalAlpha = 1;
-      const im = x.getImageData(0, 0, W, H), d = im.data;
+      const PAL = o.light && o.light() ? PAL_L : PAL_D, im = x.getImageData(0, 0, W, H), d = im.data;
       for (let i = 3; i < d.length; i += 4) { const v = d[i]; if (v) { const j = v * 4; d[i - 3] = PAL[j]; d[i - 2] = PAL[j + 1]; d[i - 1] = PAL[j + 2]; d[i] = PAL[j + 3]; } }
       x.putImageData(im, 0, 0);
     }

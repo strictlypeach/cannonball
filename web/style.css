@@ -533,3 +533,7 @@ body.browse #filterWrap{display:block;position:absolute;z-index:700;right:calc(1
 .lock .apply{border:0;border-radius:10px;padding:10px 14px;background:var(--fill2);color:var(--ink);font:inherit;margin-left:6px}
 
 body.browse .leaflet-bottom.leaflet-right{bottom:calc(22px + 56px + 12px + env(safe-area-inset-bottom))}
+
+#nowPill{position:fixed;left:12px;bottom:calc(46px + env(safe-area-inset-bottom));z-index:500;max-width:min(78vw,340px);font-size:12px;font-weight:600;color:#fff;background:rgba(28,28,32,.82);padding:6px 12px;border-radius:14px;pointer-events:none;border-left:3px solid #e8590c}
+#nowPill[hidden]{display:none}
+@media (prefers-color-scheme:light){#basemap{filter:saturate(.18) contrast(.92) brightness(1.04)}} /* pale, nearly grey base so the heat is the only colour */
