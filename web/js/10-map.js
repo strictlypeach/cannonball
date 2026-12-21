@@ -106,9 +106,10 @@ function setData(json, label) {
   buildZones();
   route ? heatCorridor() : heatAll();
   const b = $('dataBadge');
-  b.textContent = meta.sample ? 'Demo data' : (label || 'Real data');
+  const yrs = dataYears();
+  b.textContent = meta.sample ? 'Demo data' : (label || 'Real data') + (yrs ? ` · stops ${yrs}` : '');
   b.classList.toggle('real', !meta.sample);
-  b.title = `${meta.source || ''} · ${cells.length.toLocaleString()} hotspot cells`;
+  b.title = `${meta.source || ''} · ${cells.length.toLocaleString()} hotspot cells. Past stops, not where police are now.`;
   if (route) scoreRoute();
 }
 
@@ -251,7 +252,7 @@ function drawDots() {
     const cell = d.cell;
     L.circleMarker(d.ll, { radius: d.lift >= PEAK ? r * 1.25 : r, stroke: false, fillColor: levelColor(d.lvl), fillOpacity: Math.min(1, (0.4 + 0.45 * d.lvl) * (d.lift >= PEAK ? 1.2 : 1)) * (opt.heatOp ?? 1) })
       .on('click', e => { const area = cellGrid.near(cell.lat, cell.lng, 1000)[0], pat = area ? pattern(area) : '';
-        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here<br><small>speeding ${cell.k[0]} · equipment ${cell.k[1]} · paperwork ${cell.k[2]} · other ${cell.k[3]}</small>${area ? `${d.lift >= PEAK ? '<br><b>Peak window right now</b> (' + d.lift.toFixed(1) + 'x its usual for this day and hour)' : ''}<br>area: ${area.spd}% speeding${area.cit != null ? ', ' + area.cit + '% ticketed' : ''}` : ''}${pat ? '<br>' + pat : ''}`).openOn(map); })
+        L.popup().setLatLng(e.latlng).setContent(`<b>Cop spot</b><br>${cell.n.toLocaleString()} stops on record here<br><small>speeding ${cell.k[0]} · equipment ${cell.k[1]} · paperwork ${cell.k[2]} · other ${cell.k[3]}</small>${area ? `${d.lift >= PEAK ? '<br><b>Peak window right now</b> (' + d.lift.toFixed(1) + 'x its usual for this day and hour)' : ''}<br>area: ${area.spd}% speeding${area.cit != null ? ', ' + area.cit + '% ticketed' : ''}` : ''}${pat ? '<br>' + pat : ''}${AGE_NOTE()}`).openOn(map); })
       .addTo(dotLayer);
   }
 }
@@ -349,10 +350,17 @@ function pattern(c) { // when this place is busiest, from its recorded stops
   if (c.dow) { const tot = c.dow.reduce((a, b) => a + b, 0) || 1, fs = c.dow[5] + c.dow[6] + c.dow[0], wk = 100 * fs / tot; out.push(wk > 50 ? `Fri-Sun heavy (${Math.round(wk)}%)` : wk < 36 ? 'mostly weekdays' : `peak ${DAYS[top(c.dow)]}`); }
   return out.join(' · ');
 }
+// How old the stop data is, from the pipeline's meta (from/to years) or the years named in its source line: "2006-2020".
+function dataYears() {
+  const ys = meta.from && meta.to ? [+String(meta.from).slice(0, 4), +String(meta.to).slice(0, 4)] : (String(meta.source || '').match(/\b(19|20)\d{2}\b/g) || []).map(Number);
+  if (!ys.length) return '';
+  const a = Math.min(...ys), b = Math.max(...ys); return a === b ? String(a) : `${a}-${b}`;
+}
+const AGE_NOTE = () => `<br><small class="age">${dataYears() ? 'Stops recorded ' + dataYears() + '. ' : ''}Past stops, not live police positions.</small>`;
 function zonePopup(z) {
   const tf = timeFactor(z.bins);
   const pat = pattern(z), now = tf > 1.2 ? '<br><b>Busier than usual at this hour</b>' : tf < 0.7 ? '<br>Usually quieter at this hour' : '';
-  return `<b>Cop zone ${esc(z.name)}</b><br>${z.n.toLocaleString()} stops on record · ${z.spd}% speeding${z.cit != null ? ' · ' + z.cit + '% ticketed' : ''}${pat ? '<br>' + pat : ''}${now}`;
+  return `<b>Cop zone ${esc(z.name)}</b><br>${z.n.toLocaleString()} stops on record · ${z.spd}% speeding${z.cit != null ? ' · ' + z.cit + '% ticketed' : ''}${pat ? '<br>' + pat : ''}${now}${AGE_NOTE()}`;
 }
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -373,7 +381,9 @@ let lastSlot = nowSlot();
 function showNow() {
   const d = new Date().getDay(), h = new Date().getHours(), wk = d >= 1 && d <= 5;
   const t = !opt.time ? '' : (d === 5 || d === 6) && h >= 17 ? `Peak window: ${DAYS[d]} night` : wk && (h >= 7 && h < 9 || h >= 16 && h < 18) ? 'Commute window' : wk && h >= 9 && h < 16 ? 'Weekday daytime' : '';
-  nowPill.hidden = !t || !document.body.classList.contains('browse') && !document.body.classList.contains('driving'); nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
+  const intro = $('intro'), introUp = intro && !intro.hidden; // never on top of the first-launch cards
+  nowPill.hidden = !t || introUp || !document.body.classList.contains('browse') && !document.body.classList.contains('driving'); nowPill.textContent = t ? t + ' · spots that run hot now glow brighter' : '';
 }
 setInterval(() => { const sl = nowSlot(); if (sl !== lastSlot) { lastSlot = sl; heatAt = null; refreshHeat(); scheduleDots(); } showNow(); }, 60000);
 setTimeout(showNow, 1500);
+window.addEventListener('trtx-onboarded', () => setTimeout(showNow, 0));

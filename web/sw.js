@@ -1,5 +1,5 @@
 // Offline shell: the app opens with no signal; map tiles and routing still need data.
-const V = 'trtx-v88';
+const V = 'trtx-v89';
 const SHELL = ['./', 'index.html', 'style.css', 'js/00-core.js', 'js/10-map.js', 'js/20-routing.js', 'js/30-drive.js', 'js/40-reports.js', 'js/50-warnings.js', 'js/60-account.js', 'js/70-intro.js', 'js/80-extras.js', 'js/90-ui.js', 'js/25-suggest.js', 'js/95-insights.js', 'config.js', 'places.js', 'manifest.webmanifest', 'icon.svg',
   'vendor/leaflet.js', 'vendor/leaflet-rotate.js', 'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'vendor/leaflet.css', 'vendor/roadheat.js', 'data/hotspots.json'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())));

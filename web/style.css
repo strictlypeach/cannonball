@@ -557,3 +557,6 @@ body.browse .leaflet-bottom.leaflet-right{bottom:calc(22px + 56px + 12px + env(s
 .opt span{grid-column:1/-1!important}
 .opt em{grid-column:2!important;grid-row:1!important;align-self:start!important}
 .opt .vn{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+/* data age: the stop data is history, said plainly wherever counts appear */
+.ageNote{margin:8px 2px 0;font-size:12px;color:var(--muted)}
+.leaflet-popup-content small.age{color:#777;display:inline-block;margin-top:4px}

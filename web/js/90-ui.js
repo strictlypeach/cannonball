@@ -126,7 +126,7 @@ window.__trtx = { map, onPosition, reportCop, syncNow: syncReports, set testLimi
 // ---------- browse mode: with no route and not driving, the sheet disappears and the whole map is free to pan ----------
 {
   const result = $('result'), body = document.body;
-  const update = () => { body.classList.toggle('browse', result.hidden && !body.classList.contains('driving')); syncSheetY(); };
+  const update = () => { body.classList.toggle('browse', result.hidden && !body.classList.contains('driving')); syncSheetY(); showNow(); }; // the time pill follows the mode right away, not at its next minute tick
   new MutationObserver(update).observe(result, { attributes: true, attributeFilter: ['hidden'] });
   new MutationObserver(update).observe(body, { attributes: true, attributeFilter: ['class'] });
   $('dirFab').onclick = () => { if ($('to').value.trim()) $('routeForm').requestSubmit(); else $('to').focus(); };

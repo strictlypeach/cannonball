@@ -237,7 +237,10 @@ function renderResult() {
   $('gradeText').textContent = hot ? `${hot} hot spot${hot === 1 ? '' : 's'} on this drive` : n ? `${n} cop spot${n === 1 ? '' : 's'}, none hot` : 'No cop spots on this drive';
   const mi = route.len / M_PER_MI, mins = route.secs ? Math.round(route.secs / 60) : null;
   const t = mins == null ? '' : mins < 60 ? ` · ${mins} min` : ` · ${Math.floor(mins / 60)} h ${mins % 60} min`;
+  const yrs = dataYears();
   $('routeMeta').textContent = `${n} spot${n === 1 ? '' : 's'} total · ${mi.toFixed(0)} mi${t}`;
+  $('routeMeta').title = `Spots come from past stops${yrs ? ' recorded ' + yrs : ''}, not live police positions.`;
+  $('ageNote').textContent = `Based on past stops${yrs ? ' (' + yrs + ')' : ''}, not where police are now.`;
   // strip: risk colors + hot-spot pins + mile ticks
   const step = [1, 2, 5, 10, 20, 25, 50].find(x => mi / x <= 12) || 100;
   let ticks = '';
