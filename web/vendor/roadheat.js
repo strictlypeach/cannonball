@@ -115,7 +115,7 @@
       const SC = this._sc, W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
-      const lk = o.look(), r = lk.l * SC, wd = lk.w * SC, k = lk.k, bs = Math.max(2.5, wd * 1.1), pad = r * 1.5, snapOn = !!lk.snap;
+      const lk = o.look(), r = lk.l * SC, wd = lk.w * SC, k = lk.k, bs = Math.max(1.2, wd * 1.1), pad = r * 1.5, snapOn = !!lk.snap;
       const bins = new Map(), bb = m.getBounds().pad(0.25), s0 = bb.getSouth(), n0 = bb.getNorth(), w0 = bb.getWest(), e0 = bb.getEast();
       for (const p of this._points()) {
         if (p[0] < s0 || p[0] > n0 || p[1] < w0 || p[1] > e0) continue; // off screen: skip before the costly projection

@@ -3,7 +3,7 @@
  * Scripts load in this order (see index.html) and share one global scope, so later files can use earlier ones. */
 // ---------- map ----------
 const dark = matchMedia('(prefers-color-scheme: dark)').matches;
-const map = L.map('map', { zoomControl: false, maxZoom: 21, preferCanvas: true, rotate: true, bearing: 0, touchRotate: false, rotateControl: false, shiftKeyRotate: false }).setView([30.6, -97.6], 7);
+const map = L.map('map', { zoomControl: false, zoomSnap: 0, zoomDelta: 0.5, wheelPxPerZoomLevel: 90, wheelDebounceTime: 10, maxZoom: 21, preferCanvas: true, rotate: true, bearing: 0, touchRotate: false, rotateControl: false, shiftKeyRotate: false }).setView([30.6, -97.6], 7);
 const zoomCtl = L.control.zoom({ position: 'bottomright' }).addTo(map);
 // bottom-right stack, top to bottom: scale bar (miles + km, like Google Maps), zoom level readout, then + / -
 L.control.scale({ position: 'bottomright', maxWidth: 90, metric: true, imperial: true }).addTo(map);
@@ -21,7 +21,7 @@ try {
   let syncQueued = false; // at most one base-map update per frame, so panning stays smooth
   const sync = () => { if (syncQueued) return; syncQueued = true; requestAnimationFrame(() => { syncQueued = false; const c = map.getCenter(); gl.jumpTo({ center: [c.lng, c.lat], zoom: map.getZoom() - 1, bearing: -(map.getBearing?.() || 0) }); }); };
   map.on('move zoom rotate viewreset resize', sync);
-  map.on('zoomanim', e => gl.easeTo({ center: [e.center.lng, e.center.lat], zoom: e.zoom - 1, bearing: -(map.getBearing?.() || 0), duration: 250 }));
+  map.on('zoomanim', e => gl.easeTo({ center: [e.center.lng, e.center.lat], zoom: e.zoom - 1, bearing: -(map.getBearing?.() || 0), duration: 250, easing: t => 1 - Math.pow(1 - t, 3) }));
   map.on('resize', () => gl.resize());
   map.attributionControl.addAttribution(ATTR); map.attributionControl.setPrefix(false);
   map.getContainer().classList.add('overGl');
@@ -163,10 +163,10 @@ function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
   // Zoom 13 is the reference. Going out, lines get progressively thinner (w) and longer along the road (l), so they join up like capillaries.
-  const ZS = [5, 6, 7, 8, 9, 10, 11, 12, 13], W = [1.0, 1.2, 1.5, 1.9, 2.3, 2.7, 3.0, 3.3, 3.67], Ln = [16, 16, 18, 20, 22, 25, 28, 31, 34];
+  const ZS = [5, 6, 7, 8, 9, 10, 11, 12, 13], W = [0.5, 0.6, 0.7, 0.85, 1.05, 1.3, 1.6, 2.0, 2.4], Ln = [16, 16, 18, 20, 22, 25, 28, 31, 34];
   const at = (arr) => { if (z <= ZS[0]) return arr[0]; for (let i = 1; i < ZS.length; i++) if (z <= ZS[i]) return arr[i - 1] + (arr[i] - arr[i - 1]) * (z - ZS[i - 1]) / (ZS[i] - ZS[i - 1]); return null; };
-  const w = at(W) ?? Math.max(2.2, 3.67 - 0.55 * (z - 13)), l = at(Ln) ?? Math.max(34, 6 * 100 / mpp); // longer reach smooths the beads; width stays as it was
-  heatLive = { w: w + (d ? 0.8 : 0), l, d0: 6500, boost: d ? 1.25 : 1 };
+  const w = at(W) ?? Math.min(4, 2.4 + 0.4 * (z - 13)), l = at(Ln) ?? Math.max(34, 6 * 100 / mpp); // longer reach smooths the beads; width stays as it was
+  heatLive = { w: w * (d ? 1.3 : 1), l, d0: 6500, boost: d ? 1.25 : 1 };
   const showHeat = opt.heat && z < HEAT_END;
   if (showHeat) { if (!map.hasLayer(heat)) heat.addTo(map); else heat.redraw(); } else heat.remove();
   zoneLayer.remove(); // the big 1 km circles were the grid; close in, dots on the road itself take over (below)
