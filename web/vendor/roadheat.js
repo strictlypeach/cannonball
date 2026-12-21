@@ -14,10 +14,10 @@
       P[i * 4 + 3] = 255 * (a[4] + (b[4] - a[4]) * t);
     } return P; };
   const PAL_D = mkPal(STOPS), PAL_L = mkPal(LIGHT);
-  const SC = 0.5, NB = 12, keyOf = (la, ln) => la.toFixed(5) + ',' + ln.toFixed(5);
+  const SC = 0.5, NB = 12, keyOf = (la, ln) => Math.round(la * 1e5) * 4e7 + Math.round(ln * 1e5);
   L.RoadHeat = L.Layer.extend({
     initialize(pts, o) { this._pts = pts || []; this._snaps = new Map(); this._sprites = new Map(); L.setOptions(this, o); },
-    setLatLngs(p) { this._pts = p; this._queue(); this._wantSnap(); return this; },
+    setLatLngs(p) { this._pts = p; this._lod = {}; this._queue(); this._wantSnap(); return this; },
     setOptions(o) { L.setOptions(this, o); this._queue(); return this; },
     redraw() { this._queue(); return this; },
     addTo(m) { m.addLayer(this); return this; },
@@ -38,6 +38,14 @@
       g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(.45, 'rgba(0,0,0,.68)'); g.addColorStop(.78, 'rgba(0,0,0,.14)'); g.addColorStop(1, 'rgba(0,0,0,0)');
       x.fillStyle = g; x.fillRect(0, 0, s.width, s.width); this._sprites.set(k, s); return s;
     },
+    _points() { // zoomed out, merge neighbouring points once and reuse: 100k cells never need 100k projections per frame
+      const z = this._map.getZoom(), bd = 3 / (256 * Math.pow(2, z) / 360);
+      if (bd < 0.004) return this._pts;
+      const lv = Math.max(1, Math.round(Math.log2(bd / 0.004))); if (this._lod[lv]) return this._lod[lv];
+      const B = 0.004 * Math.pow(2, lv), g = new Map();
+      for (const p of this._pts) { const k = Math.floor(p[0] / B) * 100003 + Math.floor(p[1] / B), e = g.get(k); if (e) { e[0] += p[0] * p[2]; e[1] += p[1] * p[2]; e[2] += p[2]; } else g.set(k, [p[0] * p[2], p[1] * p[2], p[2]]); }
+      return this._lod[lv] = [...g.values()].filter(e => e[2] > 0).map(e => [e[0] / e[2], e[1] / e[2], e[2]]);
+    },
     _wantSnap() { // after the map settles, pull points on screen onto the roads it is drawing
       clearTimeout(this._st); const m = this._map; if (!m || !this.options.roads) return;
       this._st = setTimeout(() => {
@@ -45,7 +53,7 @@
         const roads = this.options.roads(); if (!roads) { if (this._retry = (this._retry || 0) + 1, this._retry < 6) this._wantSnap(); return; }
         this._retry = 0; const b = m.getBounds().pad(0.15);
         if (this._snaps.size > 250000) this._snaps.clear();
-        for (const p of this._pts) {
+        for (const p of this._points()) {
           if (!b.contains([p[0], p[1]])) continue; const k = keyOf(p[0], p[1]); if (this._snaps.has(k)) continue;
           const s = this.options.snap(roads, p[0], p[1]);
           this._snaps.set(k, s ? { la: s.ll[0], ln: s.ll[1], b: Math.min(NB - 1, Math.floor(((Math.atan2(s.dn, s.de) + Math.PI * 2) % Math.PI) / (Math.PI / NB))) } : null);
@@ -58,9 +66,10 @@
       const W = c.width, H = c.height; x.setTransform(1, 0, 0, 1, 0, 0); x.clearRect(0, 0, W, H); if (document.hidden) return;
       if (!this._pts.length) return;
       if (o.opacity) c.style.opacity = o.opacity();
-      const lk = o.look(), r = lk.r * SC, k = lk.k, rho = lk.rho || 1, bs = Math.max(2, r / 6), pad = r * 1.5, snapOn = rho > 1.05;
-      const bins = new Map();
-      for (const p of this._pts) {
+      const lk = o.look(), r = lk.r * SC, k = lk.k, rho = lk.rho || 1, bs = Math.max(3, r / 3), pad = r * 1.5, snapOn = rho > 1.05;
+      const bins = new Map(), bb = m.getBounds().pad(0.25), s0 = bb.getSouth(), n0 = bb.getNorth(), w0 = bb.getWest(), e0 = bb.getEast();
+      for (const p of this._points()) {
+        if (p[0] < s0 || p[0] > n0 || p[1] < w0 || p[1] > e0) continue; // off screen: skip before the costly projection
         let la = p[0], ln = p[1], b = NB;
         if (snapOn) { const s = this._snaps.get(keyOf(la, ln)); if (s) { la = s.la; ln = s.ln; b = s.b; } }
         const q0 = m.latLngToContainerPoint([la, ln]), q = { x: q0.x * SC, y: q0.y * SC }; if (q.x < -pad || q.y < -pad || q.x > W + pad || q.y > H + pad) continue;
@@ -75,9 +84,9 @@
       const zz = m.getZoom(); c.style.filter = 'blur(' + (zz > 13 ? 2.2 : 1.2) + 'px)';
       const cellPx = SC * 100 / (156543 * Math.cos(cen.lat * Math.PI / 180) / Math.pow(2, m.getZoom())), reach = 2.6 + 2.4 * Math.min(1, Math.max(0, (m.getZoom() - 12) / 1.5)), sx = Math.max(Math.sqrt(rho), reach * cellPx / r), sy = 1 / Math.sqrt(rho); // along-road reach at least ~2.6 cells, so strips run unbroken
       for (const e of bins.values()) {
-        const px = e.x / e.w, py = e.y / e.w, a = 1 - Math.exp(-e.w);
+        const px = e.x / e.w, py = e.y / e.w, a = 1 - Math.exp(-e.w); if (a < 0.008) continue; // too faint to see: don't pay to draw it
         if (e.b === NB) { x.setTransform(1, 0, 0, 1, px, py); x.globalAlpha = a; x.drawImage(sp, -S / 2, -S / 2); continue; }
-        x.setTransform(1.3, 0, 0, 1.3, px, py); x.globalAlpha = a * .22; x.drawImage(sp, -S / 2, -S / 2); // faint spill beside the road
+        if (a > 0.04) { x.setTransform(1.3, 0, 0, 1.3, px, py); x.globalAlpha = a * .22; x.drawImage(sp, -S / 2, -S / 2); } // faint spill beside the road
         const cs = Math.cos(ang[e.b]), sn = Math.sin(ang[e.b]);
         x.setTransform(cs * sx, sn * sx, -sn * sy, cs * sy, px, py); x.globalAlpha = a * .85 / Math.max(1, sx / Math.sqrt(rho)); x.drawImage(sp, -S / 2, -S / 2); // the stretched core, along the road
       }

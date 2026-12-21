@@ -36,10 +36,10 @@ const heat = L.roadHeat([], {
   opacity: () => (opt.heatOp ?? 1) * heatFade(map.getZoom()), // the driver's intensity slider (filter menu)
   look() { // physical scale: stops per km², so the same crowding gets the same colour at every zoom
     const z = map.getZoom(), mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z), r = heatLive.r, rkm = r * mpp / 1000;
-    const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.4); // wide views average over more ground, so lean a little toward visibility
+    const d0 = heatLive.d0 * Math.pow(Math.max(rkm, 0.5) / 0.5, -0.7); // wide views average over more ground, so lean a little toward visibility
     return { r, k: heatLive.boost * 0.9 / (d0 * rkm * rkm), rho: heatLive.rho };
   },
-  roads: () => roadIndex(), snap: (roads, la, ln) => { const s = snapToRoad(roads, la, ln, 260); if (!s) return null; const l = roads.lines[s.id], a = l.pts[s.seg], b = l.pts[s.seg + 1]; return { ll: s.ll, de: (b[1] - a[1]) * Math.cos(la * Math.PI / 180), dn: b[0] - a[0] }; } });
+  roads: () => roadIndex(), snap: (roads, la, ln) => { const s = snapToRoad(roads, la, ln, Math.min(700, Math.max(260, 3 * 156543 * Math.cos(la * Math.PI / 180) / Math.pow(2, map.getZoom())))); if (!s) return null; const l = roads.lines[s.id], a = l.pts[s.seg], b = l.pts[s.seg + 1]; return { ll: s.ll, de: (b[1] - a[1]) * Math.cos(la * Math.PI / 180), dn: b[0] - a[0] }; } });
 const mileLayer = L.layerGroup().addTo(map); let mileMarks = [];
 const zoneLayer = L.layerGroup(), routeLayer = L.layerGroup().addTo(map), dropLayer = L.layerGroup(), mineLayer = L.layerGroup();
 let pinA = null, pinB = null, meMarker = null;
@@ -155,8 +155,8 @@ const lerp = (a, b, t) => a + (b - a) * Math.min(1, Math.max(0, t));
 function heatLook() {
   const d = document.body.classList.contains('driving'), z = map.getZoom();
   const mpp = 156543 * Math.cos(map.getCenter().lat * Math.PI / 180) / Math.pow(2, z); // metres per pixel
-  heatLive = { r: Math.min(60, Math.max(lerp(19, 7, (z - 6) / 8), 42 / mpp)) + (d ? 2 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
-    d0: 6500, rho: z <= 12 ? 1 + 2.4 * Math.min(1, Math.max(0, (z - 9) / 3)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
+  heatLive = { r: Math.min(60, Math.max(z <= 12 ? 6.5 + 2.5 * Math.min(1, Math.max(0, (z - 6) / 6)) : lerp(9, 7, (z - 12) / 2), 42 / mpp)) + (d ? 1.5 : 0), // close in, blobs stay wide enough to join the 100 m cells into a line
+    d0: 6500, rho: z <= 12 ? 1 + 2.6 * Math.min(1, Math.max(0, (z - 7.5) / 4.5)) : Math.min(6, 3.4 + 0.9 * (z - 12)), // from round blobs at zoom 9 to road-hugging ribbons (about 3.4:1) by zoom 12
     boost: d ? 1.25 : 1 };
   const showHeat = opt.heat && z < HEAT_END;
   if (showHeat) { if (!map.hasLayer(heat)) heat.addTo(map); else heat.redraw(); } else heat.remove();
